@@ -10,6 +10,10 @@ import {
   hasGeminiApiKey,
 } from "../services/geminiService";
 import { sendDeviceNotification } from "../utils/notificationService";
+import {
+  getAutoTelegramAlertEnabled,
+  setAutoTelegramAlertEnabled,
+} from "../utils/notificationLog";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -36,6 +40,7 @@ export function SettingsPage() {
   const [apiKeyActive, setApiKeyActive] = useState(() => hasGeminiApiKey());
   const [apiKeyInput, setApiKeyInput] = useState(() => getGeminiApiKey() ?? "");
   const [geminiSavedMsg, setGeminiSavedMsg] = useState<string | null>(null);
+  const [autoTelegramAlert, setAutoTelegramAlert] = useState(() => getAutoTelegramAlertEnabled());
 
   async function loadProfile() {
     setLoading(true);
@@ -284,6 +289,25 @@ export function SettingsPage() {
           >
             🔔 Tes Notifikasi Batasan ke HP
           </button>
+
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-paper-line bg-paper px-3 py-2.5">
+            <div>
+              <p className="text-xs font-semibold text-ink">Alert Otomatis ke Telegram Saat Over-Budget</p>
+              <p className="text-[11px] text-ink-faint">
+                Kirim peringatan ke Telegram otomatis bila pengeluaran melebihi batas harian/bulanan.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoTelegramAlert}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoTelegramAlert(next);
+                setAutoTelegramAlertEnabled(next);
+              }}
+              className="h-4 w-4 accent-ledger-600"
+            />
+          </label>
 
           {installReady && installPromptEvent && (
             <button

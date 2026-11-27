@@ -21,7 +21,12 @@ import { IconPlus, IconTrash, IconSparkle } from "../components/Icons";
 import { getAiPlanHistory, updateAiPlanStatus, type AiBudgetPlan } from "../utils/aiPlanManager";
 import { useNavigate } from "react-router-dom";
 import { DailyJajanCard } from "../components/DailyJajanCard";
-import { checkAndSendDailyBriefing } from "../utils/notificationService";
+import {
+  checkAndSendDailyBriefing,
+  evaluateAndTriggerBudgetAlerts,
+} from "../utils/notificationService";
+import { exportMonthlyRecapExcel } from "../utils/excelExport";
+import { categoryNameOf } from "../types";
 
 function formatDate(idDate: string) {
   return new Date(`${idDate}T00:00:00`).toLocaleDateString("id-ID", {
@@ -54,6 +59,8 @@ export function DashboardPage() {
   const navigate = useNavigate();
 
   const [showBudgetModal, setShowBudgetModal] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [thresholdBanner, setThresholdBanner] = useState<{ type: "info" | "warning" | "over"; text: string } | null>(null);
   const [budgetLimit, setBudgetLimit] = useState<number>(() => {
     if (typeof window === "undefined") return 0;
     const saved = Number(localStorage.getItem("kas-budget-limit") ?? "0");
@@ -223,7 +230,73 @@ export function DashboardPage() {
 
   async function handleCreate(input: Parameters<typeof createTransaction>[0]) {
     await createTransaction(input);
+
+    if (input.type === "expense") {
+      const projectedIncome = (monthly?.total_income ?? 0);
+      const projectedExpense = (monthly?.total_expense ?? 0) + Number(input.amount);
+      const projectedTx = [
+        ...recent.map((t) => ({
+          type: t.type,
+          amount: Number(t.amount),
+          transaction_date: t.transaction_date,
+          category_name: categoryNameOf(t) ?? categories.find((c) => c.id === t.category_id)?.name ?? null,
+        })),
+        {
+          type: input.type,
+          amount: Number(input.amount),
+          transaction_date: input.transaction_date,
+          category_name: categories.find((c) => c.id === input.category_id)?.name ?? null,
+        },
+      ];
+
+      const projectedGuide = calculateJajanBudgetGuide({
+        monthlyIncome: projectedIncome,
+        monthlyExpense: projectedExpense,
+        budgetLimit: budgetLimit || baseBudget.budgetLimitDefault,
+        transactions: projectedTx,
+      });
+
+      const alertResult = await evaluateAndTriggerBudgetAlerts({
+        guide: projectedGuide,
+        monthKey,
+        dateStr: input.transaction_date,
+        triggerSource: "pwa",
+      });
+
+      if (alertResult.summaryBanner) {
+        setThresholdBanner({
+          type: alertResult.highestLevel === "over-budget" ? "over" : "warning",
+          text: alertResult.summaryBanner,
+        });
+      }
+    }
+
     await Promise.all([refetchSummary(), refetchTransactions()]);
+  }
+
+  async function handleExportExcel() {
+    setExportingExcel(true);
+    try {
+      const fileName = await exportMonthlyRecapExcel({
+        monthKey,
+        transactions: recent,
+        monthlyIncome: monthly?.total_income ?? 0,
+        monthlyExpense: monthly?.total_expense ?? 0,
+        categoryBreakdown: categoryBreakdown?.breakdown ?? [],
+        guide: jajanGuide,
+      });
+      setThresholdBanner({
+        type: "info",
+        text: `✓ Rekap Excel bulanan (${fileName}) berhasil diunduh!`,
+      });
+    } catch (err) {
+      setThresholdBanner({
+        type: "over",
+        text: `Gagal mengekspor Excel: ${(err as Error).message}`,
+      });
+    } finally {
+      setExportingExcel(false);
+    }
   }
 
   function handleSaveGoal(e: React.FormEvent) {
@@ -287,8 +360,40 @@ export function DashboardPage() {
     <Layout>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-semibold text-ink">Dashboard</h1>
-        <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exportingExcel || summaryLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ledger-300 bg-ledger-50 px-3 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 disabled:opacity-50"
+          >
+            <span>📊</span>
+            <span>{exportingExcel ? "Menyiapkan..." : "Export Excel"}</span>
+          </button>
+          <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
+        </div>
       </div>
+
+      {thresholdBanner && (
+        <div
+          className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+            thresholdBanner.type === "over"
+              ? "border-rose-300 bg-rose-50 text-rose-800"
+              : thresholdBanner.type === "warning"
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-emerald-300 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          <span>{thresholdBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setThresholdBanner(null)}
+            className="font-semibold opacity-70 hover:opacity-100"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {summaryLoading && !total ? (
         <Skeleton className="h-40 w-full" />

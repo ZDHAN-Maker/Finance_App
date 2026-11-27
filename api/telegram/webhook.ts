@@ -178,8 +178,7 @@ async function handleRiwayat(chatId: number, userId: string) {
   await sendTelegramMessage(chatId, `🧾 <b>5 transaksi terakhir</b>\n\n<pre>${lines.join("\n")}</pre>`);
 }
 
-async function handleBatasDanJajan(chatId: number, userId: string) {
-  const admin = getSupabaseAdmin();
+async function computeUserBudgetGuide(admin: ReturnType<typeof getSupabaseAdmin>, userId: string) {
   const monthKey = currentMonthKey();
   const { start, end } = monthKeyToRange(monthKey);
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -226,17 +225,44 @@ async function handleBatasDanJajan(chatId: number, userId: string) {
   const totalDays = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
   const daysLeft = Math.max(totalDays - today.getDate() + 1, 1);
 
-  // Perhitungan target budget (prioritas 80% pemasukan atau fallback wajar)
   const monthlyBudget = income > 0 ? Math.round(income * 0.8) : Math.max(expense, 2000000);
   const remainingBudget = Math.max(monthlyBudget - expense, 0);
   const dailyTotalLimit = Math.max(Math.round(remainingBudget / daysLeft), 0);
   const todayTotalRemaining = Math.max(dailyTotalLimit - todayExpense, 0);
 
-  // Alokasi pos jajan (25% dari total budget)
   const monthlyJajanBudget = Math.round(monthlyBudget * 0.25);
   const remainingJajan = Math.max(monthlyJajanBudget - monthlyJajan, 0);
   const dailyJajanLimit = Math.max(Math.round(remainingJajan / daysLeft), 0);
   const todayJajanRemaining = dailyJajanLimit - todayJajan;
+
+  return {
+    daysLeft,
+    monthlyBudget,
+    expense,
+    remainingBudget,
+    dailyTotalLimit,
+    todayExpense,
+    todayTotalRemaining,
+    dailyJajanLimit,
+    todayJajan,
+    todayJajanRemaining,
+  };
+}
+
+async function handleBatasDanJajan(chatId: number, userId: string) {
+  const admin = getSupabaseAdmin();
+  const {
+    daysLeft,
+    monthlyBudget,
+    expense,
+    remainingBudget,
+    dailyTotalLimit,
+    todayExpense,
+    todayTotalRemaining,
+    dailyJajanLimit,
+    todayJajan,
+    todayJajanRemaining,
+  } = await computeUserBudgetGuide(admin, userId);
 
   const text = `📊 <b>Batasan Keuangan & Jajan Hari Ini</b>\n` +
     `<i>D'Cash Personal Assistant</i>\n\n` +
@@ -298,16 +324,37 @@ async function handleNewTransaction(chatId: number, userId: string, text: string
   }
 
   const jenisLabel = parsed.type === "income" ? "Pemasukan" : "Pengeluaran";
-  const isJajan = ["makan", "jajan", "kopi", "kafe", "snack", "hiburan", "nonton", "belanja"].some((k) =>
-    parsed.categoryName.toLowerCase().includes(k)
-  );
-  const advice = parsed.type === "expense" && isJajan
-    ? "\n\n💡 <i>Ketik /jajan atau klik tombol <b>Batas & Jajan Hari Ini</b> untuk cek sisa kuota jajan kamu.</i>"
-    : "";
+  let alertBlock = "";
+
+  if (parsed.type === "expense") {
+    const g = await computeUserBudgetGuide(admin, userId);
+    const warnings: string[] = [];
+    if (g.todayJajanRemaining < 0) {
+      warnings.push(
+        `• Jajan hari ini <b>MELEBIHI BATAS</b> (+${formatRupiah(Math.abs(g.todayJajanRemaining))} dari kuota ${formatRupiah(g.dailyJajanLimit)}).`
+      );
+    }
+    if (g.todayExpense > g.dailyTotalLimit && g.dailyTotalLimit > 0) {
+      warnings.push(
+        `• Belanja hari ini <b>MELEBIHI BATAS</b> (+${formatRupiah(g.todayExpense - g.dailyTotalLimit)} dari batas ${formatRupiah(g.dailyTotalLimit)}).`
+      );
+    }
+    if (g.expense > g.monthlyBudget && g.monthlyBudget > 0) {
+      warnings.push(
+        `• Anggaran bulanan <b>TERLAMPAUI</b> (+${formatRupiah(g.expense - g.monthlyBudget)} dari ${formatRupiah(g.monthlyBudget)}).`
+      );
+    }
+
+    if (warnings.length > 0) {
+      alertBlock = `\n\n🚨 <b>PERINGATAN BATAS BELANJA</b>\n${warnings.join("\n")}`;
+    } else {
+      alertBlock = `\n\n💡 <i>Sisa belanja aman hari ini: ${formatRupiah(g.todayTotalRemaining)} | Sisa jajan: ${formatRupiah(Math.max(g.todayJajanRemaining, 0))}.</i>`;
+    }
+  }
 
   await sendTelegramMessage(
     chatId,
-    `✅ <b>Transaksi dicatat</b>\n\n<pre>Jenis      : ${jenisLabel}\nNominal    : ${formatRupiah(parsed.amount)}\nKategori   : ${parsed.categoryName}\nKeterangan : ${parsed.description}</pre>${advice}`,
+    `✅ <b>Transaksi dicatat</b>\n\n<pre>Jenis      : ${jenisLabel}\nNominal    : ${formatRupiah(parsed.amount)}\nKategori   : ${parsed.categoryName}\nKeterangan : ${parsed.description}</pre>${alertBlock}`,
     { replyMarkup: MAIN_KEYBOARD }
   );
 }

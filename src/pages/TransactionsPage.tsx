@@ -9,8 +9,12 @@ import { Skeleton } from "../components/Skeleton";
 import { IconPlus, IconSearch } from "../components/Icons";
 import { useTransactions } from "../hooks/useTransactions";
 import { useCategories } from "../hooks/useCategories";
+import { useSummary } from "../hooks/useSummary";
 import { currentMonthKey } from "../utils/formatDate";
-import type { Transaction } from "../types";
+import { calculateJajanBudgetGuide } from "../utils/budgetInsight";
+import { evaluateAndTriggerBudgetAlerts } from "../utils/notificationService";
+import { exportMonthlyRecapExcel } from "../utils/excelExport";
+import { categoryNameOf, type Transaction } from "../types";
 
 export function TransactionsPage() {
   const [monthKey, setMonthKey] = useState(currentMonthKey());
@@ -19,13 +23,95 @@ export function TransactionsPage() {
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState<Transaction | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{ type: "info" | "warning" | "over"; text: string } | null>(null);
 
   const { categories } = useCategories();
+  const { monthly, categoryBreakdown, refetch: refetchSummary } = useSummary(monthKey);
   const { transactions, loading, createTransaction, updateTransaction, deleteTransaction } = useTransactions({
     month: monthKey,
     categoryId: categoryId || undefined,
     search: search || undefined,
   });
+
+  function buildGuideWithExtra(extra?: Parameters<typeof createTransaction>[0]) {
+    const savedLimit =
+      typeof window !== "undefined" ? Number(localStorage.getItem("kas-budget-limit") ?? "0") : 0;
+    const baseIncome = monthly?.total_income ?? 0;
+    const baseExpense = monthly?.total_expense ?? 0;
+    const extraExpense = extra && extra.type === "expense" ? Number(extra.amount) : 0;
+    const extraIncome = extra && extra.type === "income" ? Number(extra.amount) : 0;
+
+    const txList = transactions.map((t) => ({
+      type: t.type,
+      amount: Number(t.amount),
+      transaction_date: t.transaction_date,
+      category_name: categoryNameOf(t) ?? categories.find((c) => c.id === t.category_id)?.name ?? null,
+    }));
+
+    if (extra) {
+      txList.push({
+        type: extra.type,
+        amount: Number(extra.amount),
+        transaction_date: extra.transaction_date,
+        category_name: categories.find((c) => c.id === extra.category_id)?.name ?? null,
+      });
+    }
+
+    return calculateJajanBudgetGuide({
+      monthlyIncome: baseIncome + extraIncome,
+      monthlyExpense: baseExpense + extraExpense,
+      budgetLimit: savedLimit > 0 ? savedLimit : Math.max((baseIncome + extraIncome) * 0.7, 0),
+      transactions: txList,
+    });
+  }
+
+  async function handleCreateWithAlert(input: Parameters<typeof createTransaction>[0]) {
+    await createTransaction(input);
+    void refetchSummary();
+
+    if (input.type === "expense") {
+      const projectedGuide = buildGuideWithExtra(input);
+      const result = await evaluateAndTriggerBudgetAlerts({
+        guide: projectedGuide,
+        monthKey,
+        dateStr: input.transaction_date,
+        triggerSource: "pwa",
+      });
+      if (result.summaryBanner) {
+        setStatusBanner({
+          type: result.highestLevel === "over-budget" ? "over" : "warning",
+          text: result.summaryBanner,
+        });
+      }
+    }
+  }
+
+  async function handleExportExcel() {
+    setExporting(true);
+    try {
+      const guide = buildGuideWithExtra();
+      const fileName = await exportMonthlyRecapExcel({
+        monthKey,
+        transactions,
+        monthlyIncome: monthly?.total_income ?? 0,
+        monthlyExpense: monthly?.total_expense ?? 0,
+        categoryBreakdown: categoryBreakdown?.breakdown ?? [],
+        guide,
+      });
+      setStatusBanner({
+        type: "info",
+        text: `✓ Rekap Excel bulanan (${fileName}) berhasil diunduh!`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: "over",
+        text: `Gagal mengekspor Excel: ${(err as Error).message}`,
+      });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   async function handleDelete() {
     if (!deleting) return;
@@ -37,8 +123,40 @@ export function TransactionsPage() {
     <Layout>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-semibold text-ink">Riwayat</h1>
-        <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exporting || loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ledger-300 bg-ledger-50 px-3 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 disabled:opacity-50"
+          >
+            <span>📊</span>
+            <span>{exporting ? "Menyiapkan..." : "Export Excel"}</span>
+          </button>
+          <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
+        </div>
       </div>
+
+      {statusBanner && (
+        <div
+          className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+            statusBanner.type === "over"
+              ? "border-rose-300 bg-rose-50 text-rose-800"
+              : statusBanner.type === "warning"
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-emerald-300 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            className="font-semibold opacity-70 hover:opacity-100"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       <div className="mb-4 flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">
@@ -103,7 +221,7 @@ export function TransactionsPage() {
       {showAddForm && (
         <TransactionFormModal
           categories={categories}
-          onSubmit={createTransaction}
+          onSubmit={handleCreateWithAlert}
           onClose={() => setShowAddForm(false)}
         />
       )}
