@@ -108,8 +108,59 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
+  // View: 6-Month Cashflow Trend (/api/summary/trend)
+  if (view === "trend") {
+    const [targetYear, targetMonth] = monthKey.split("-").map(Number);
+    const monthNames = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    const buckets: Array<{ month: string; label: string; total_income: number; total_expense: number }> = [];
+
+    for (let offset = 5; offset >= 0; offset--) {
+      const d = new Date(Date.UTC(targetYear, targetMonth - 1 - offset, 1));
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      buckets.push({
+        month: `${y}-${String(m).padStart(2, "0")}`,
+        label: monthNames[m - 1] ?? String(m),
+        total_income: 0,
+        total_expense: 0,
+      });
+    }
+
+    const firstRange = monthKeyToRange(buckets[0].month);
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("type, amount, transaction_date")
+      .eq("user_id", appUser.id)
+      .gte("transaction_date", firstRange.start)
+      .lte("transaction_date", range.end);
+
+    if (error) {
+      res.status(500).json({ error: "DatabaseError", message: error.message });
+      return;
+    }
+
+    const bucketMap = new Map(buckets.map((b) => [b.month, b]));
+    for (const row of data ?? []) {
+      const key = String(row.transaction_date).slice(0, 7);
+      const target = bucketMap.get(key);
+      if (!target) continue;
+      if (row.type === "income") target.total_income += Number(row.amount);
+      else target.total_expense += Number(row.amount);
+    }
+
+    res.status(200).json({
+      data: {
+        months: buckets.map((b) => ({
+          ...b,
+          net: b.total_income - b.total_expense,
+        })),
+      },
+    });
+    return;
+  }
+
   res.status(404).json({
     error: "NotFound",
-    message: `Summary view '${view}' tidak ditemukan. Gunakan 'monthly' atau 'categories'.`,
+    message: `Summary view '${view}' tidak ditemukan. Gunakan 'monthly', 'categories', atau 'trend'.`,
   });
 }

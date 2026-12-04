@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Layout } from "../components/Layout";
 import { PassbookBalanceCard } from "../components/PassbookBalanceCard";
 import { CategoryDonutChart } from "../components/CategoryDonutChart";
+import { MonthlyTrendChart } from "../components/MonthlyTrendChart";
 import { TransactionRow } from "../components/TransactionRow";
 import { EmptyState } from "../components/EmptyState";
 import { Skeleton } from "../components/Skeleton";
@@ -23,11 +24,18 @@ import { DailyJajanCard } from "../components/DailyJajanCard";
 import {
   checkAndSendDailyBriefing,
   evaluateAndTriggerBudgetAlerts,
+  sendDeviceNotification,
   sendTransactionActivityNotification,
 } from "../utils/notificationService";
 import { exportMonthlyRecapExcel } from "../utils/excelExport";
-import { categoryNameOf } from "../types";
+import { categoryNameOf, type AppUserProfile } from "../types";
 import type { MlBudgetRecommendation } from "../services/smartBudgetEngine";
+import { api } from "../services/api";
+import {
+  getDueRecurringRules,
+  markRecurringApplied,
+} from "../utils/recurringTransactions";
+import { evaluateCategoryBudgetStatus } from "../utils/categoryBudgets";
 
 function formatDate(idDate: string) {
   return new Date(`${idDate}T00:00:00`).toLocaleDateString("id-ID", {
@@ -87,7 +95,68 @@ export function DashboardPage() {
     };
   }, []);
 
-  const { total, monthly, categoryBreakdown, loading: summaryLoading, refetch: refetchSummary } = useSummary(monthKey);
+  // Sinkronisasi batas anggaran dari cloud (/api/auth/me) agar Web, HP, & Telegram sama
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<{ data: AppUserProfile }>("/auth/me")
+      .then((res) => {
+        if (cancelled || !res.data) return;
+        const cloudLimit = Number(res.data.monthly_budget_limit ?? 0);
+        const cloudJajan = Number(res.data.monthly_jajan_budget ?? 0);
+        if (cloudLimit > 0) {
+          setBudgetLimit(cloudLimit);
+          localStorage.setItem("kas-budget-limit", String(cloudLimit));
+        }
+        if (cloudJajan > 0) {
+          localStorage.setItem("kas-jajan-budget", String(cloudJajan));
+        }
+      })
+      .catch(() => {
+        // Fallback ke localStorage jika offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Jalankan transaksi rutin (gaji/tagihan bulanan) yang sudah jatuh tempo bulan ini
+  useEffect(() => {
+    const dueRules = getDueRecurringRules();
+    if (dueRules.length === 0) return;
+
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const todayStr = now.toISOString().slice(0, 10);
+
+    markRecurringApplied(
+      dueRules.map((r) => r.id),
+      currentMonth
+    );
+
+    void (async () => {
+      for (const rule of dueRules) {
+        try {
+          await createTransaction({
+            type: rule.type,
+            amount: rule.amount,
+            description: `${rule.description} (Rutin Otomatis)`,
+            category_id: rule.category_id,
+            transaction_date: todayStr,
+          });
+        } catch {
+          // Abaikan jika gagal sementara
+        }
+      }
+      await Promise.all([refetchSummary(), refetchTransactions()]);
+      void sendDeviceNotification("D'Cash - Jadwal Rutin Dicatat", {
+        body: `${dueRules.length} transaksi rutin bulan ini (${dueRules.map((r) => r.description).join(", ")}) otomatis dicatat.`,
+      });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const { total, monthly, categoryBreakdown, trend, loading: summaryLoading, refetch: refetchSummary } = useSummary(monthKey);
   const { categories } = useCategories();
   const {
     transactions: recent,
@@ -264,12 +333,29 @@ export function DashboardPage() {
           text: alertResult.summaryBanner,
         });
       } else {
-        void sendTransactionActivityNotification({
-          type: "expense",
-          amount: Number(input.amount),
-          description: input.description,
-          guide: projectedGuide,
-        });
+        // Cek batas per kategori jika diatur user
+        const catId = input.category_id;
+        const catName = categories.find((c) => c.id === catId)?.name ?? "Kategori";
+        const catSpentBefore =
+          categoryBreakdown?.breakdown.find((b) => b.category_id === catId || b.name === catName)?.amount ?? 0;
+        const catStatus = evaluateCategoryBudgetStatus(catId, catSpentBefore + Number(input.amount));
+
+        if (catStatus.level === "over-budget") {
+          const msg = `Kategori "${catName}" melebihi plafon ${formatRupiah(catStatus.limit)} (+${formatRupiah(catStatus.excess)}).`;
+          setThresholdBanner({ type: "over", text: msg });
+          void sendDeviceNotification(`D'Cash - Plafon ${catName} Terlampaui`, { body: msg });
+        } else if (catStatus.level === "warning") {
+          const msg = `Kategori "${catName}" sudah mencapai >=80% dari plafon ${formatRupiah(catStatus.limit)}.`;
+          setThresholdBanner({ type: "warning", text: msg });
+          void sendDeviceNotification(`D'Cash - Pengingat Plafon ${catName}`, { body: msg });
+        } else {
+          void sendTransactionActivityNotification({
+            type: "expense",
+            amount: Number(input.amount),
+            description: input.description,
+            guide: projectedGuide,
+          });
+        }
       }
     } else {
       void sendTransactionActivityNotification({
@@ -298,6 +384,13 @@ export function DashboardPage() {
       localStorage.setItem("kas-budget-limit", String(result.monthlyBudgetLimit));
       localStorage.setItem("kas-jajan-budget", String(result.breakdown.jajanMonthly));
     }
+
+    void api
+      .put("/auth/me", {
+        monthly_budget_limit: result.monthlyBudgetLimit,
+        monthly_jajan_budget: result.breakdown.jajanMonthly,
+      })
+      .catch(() => {});
 
     setThresholdBanner({
       type: "info",
@@ -843,6 +936,20 @@ export function DashboardPage() {
         )}
       </section>
 
+      <section className="mt-6 rounded-card border border-paper-line bg-paper-card p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-semibold text-ink">Perbandingan 6 bulan</h2>
+            <p className="text-xs text-ink-faint">Pemasukan (hijau) vs Pengeluaran (maroon)</p>
+          </div>
+        </div>
+        {summaryLoading && trend.length === 0 ? (
+          <Skeleton className="h-48 w-full" />
+        ) : (
+          <MonthlyTrendChart data={trend} />
+        )}
+      </section>
+
       <section className="mt-6">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-display text-base font-semibold text-ink">Transaksi terbaru</h2>
@@ -1150,6 +1257,7 @@ export function DashboardPage() {
                   if (Number.isFinite(val) && val >= 0) {
                     setBudgetLimit(val);
                     localStorage.setItem("kas-budget-limit", String(val));
+                    void api.put("/auth/me", { monthly_budget_limit: val }).catch(() => {});
                     window.dispatchEvent(new CustomEvent("kas-data-updated"));
                     setShowBudgetModal(false);
                   }

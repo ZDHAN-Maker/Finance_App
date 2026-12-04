@@ -225,12 +225,33 @@ async function computeUserBudgetGuide(admin: ReturnType<typeof getSupabaseAdmin>
   const totalDays = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
   const daysLeft = Math.max(totalDays - today.getDate() + 1, 1);
 
-  const monthlyBudget = income > 0 ? Math.round(income * 0.8) : Math.max(expense, 2000000);
+  const { data: userPrefs } = await admin
+    .from("users")
+    .select("monthly_budget_limit, monthly_jajan_budget")
+    .eq("id", userId)
+    .maybeSingle();
+
+  const customMonthlyBudget =
+    userPrefs?.monthly_budget_limit !== null && userPrefs?.monthly_budget_limit !== undefined
+      ? Number(userPrefs.monthly_budget_limit)
+      : 0;
+  const customJajanBudget =
+    userPrefs?.monthly_jajan_budget !== null && userPrefs?.monthly_jajan_budget !== undefined
+      ? Number(userPrefs.monthly_jajan_budget)
+      : 0;
+
+  const monthlyBudget =
+    customMonthlyBudget > 0
+      ? customMonthlyBudget
+      : income > 0
+        ? Math.round(income * 0.8)
+        : Math.max(expense, 2000000);
   const remainingBudget = Math.max(monthlyBudget - expense, 0);
   const dailyTotalLimit = Math.max(Math.round(remainingBudget / daysLeft), 0);
   const todayTotalRemaining = Math.max(dailyTotalLimit - todayExpense, 0);
 
-  const monthlyJajanBudget = Math.round(monthlyBudget * 0.25);
+  const monthlyJajanBudget =
+    customJajanBudget > 0 ? customJajanBudget : Math.round(monthlyBudget * 0.25);
   const remainingJajan = Math.max(monthlyJajanBudget - monthlyJajan, 0);
   const dailyJajanLimit = Math.max(Math.round(remainingJajan / daysLeft), 0);
   const todayJajanRemaining = dailyJajanLimit - todayJajan;

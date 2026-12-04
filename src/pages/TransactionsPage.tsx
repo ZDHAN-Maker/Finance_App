@@ -21,6 +21,7 @@ import {
 import { exportMonthlyRecapExcel } from "../utils/excelExport";
 import { categoryNameOf, type Transaction } from "../types";
 import type { MlBudgetRecommendation } from "../services/smartBudgetEngine";
+import { api } from "../services/api";
 
 export function TransactionsPage() {
   const [monthKey, setMonthKey] = useState(currentMonthKey());
@@ -122,6 +123,13 @@ export function TransactionsPage() {
       localStorage.setItem("kas-budget-limit", String(result.monthlyBudgetLimit));
       localStorage.setItem("kas-jajan-budget", String(result.breakdown.jajanMonthly));
     }
+
+    void api
+      .put("/auth/me", {
+        monthly_budget_limit: result.monthlyBudgetLimit,
+        monthly_jajan_budget: result.breakdown.jajanMonthly,
+      })
+      .catch(() => {});
 
     setStatusBanner({
       type: "info",
