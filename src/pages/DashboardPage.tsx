@@ -15,7 +15,7 @@ import { useSavingsGoals } from "../hooks/useSavingsGoals";
 import { currentMonthKey } from "../utils/formatDate";
 import { formatRupiah } from "../utils/formatCurrency";
 import { calculateGoalProgress, summarizeGoalHistory, summarizeGoalPriority, summarizeSavingsPortfolio, summarizeSavingsTrend } from "../utils/savingsGoals";
-import { getBudgetHealth, getCashFlowForecast, getBudgetSplit, getDailySpendingGuide, getFinancialHealthSummary, getSpendingInsight, calculateJajanBudgetGuide } from "../utils/budgetInsight";
+import { getCashFlowForecast, getBudgetSplit, getDailySpendingGuide, getFinancialHealthSummary, getSpendingInsight, calculateJajanBudgetGuide } from "../utils/budgetInsight";
 import { getNextRecurringDepositDate } from "../utils/savingsGoals";
 import { IconDownload, IconPlus, IconTrash, IconSparkle } from "../components/Icons";
 import { getAiPlanHistory, updateAiPlanStatus, type AiBudgetPlan } from "../utils/aiPlanManager";
@@ -23,6 +23,7 @@ import { DailyJajanCard } from "../components/DailyJajanCard";
 import {
   checkAndSendDailyBriefing,
   evaluateAndTriggerBudgetAlerts,
+  sendTransactionActivityNotification,
 } from "../utils/notificationService";
 import { exportMonthlyRecapExcel } from "../utils/excelExport";
 import { categoryNameOf } from "../types";
@@ -144,11 +145,6 @@ export function DashboardPage() {
     return goals;
   }, [goals, goalTab]);
 
-  const budgetStatus = getBudgetHealth(
-    monthly?.total_income ?? 0,
-    monthly?.total_expense ?? 0,
-    budgetLimit || baseBudget.budgetLimitDefault
-  );
   const financialHealth = useMemo(
     () =>
       getFinancialHealthSummary(
@@ -267,7 +263,20 @@ export function DashboardPage() {
           type: alertResult.highestLevel === "over-budget" ? "over" : "warning",
           text: alertResult.summaryBanner,
         });
+      } else {
+        void sendTransactionActivityNotification({
+          type: "expense",
+          amount: Number(input.amount),
+          description: input.description,
+          guide: projectedGuide,
+        });
       }
+    } else {
+      void sendTransactionActivityNotification({
+        type: "income",
+        amount: Number(input.amount),
+        description: input.description,
+      });
     }
 
     await Promise.all([refetchSummary(), refetchTransactions()]);
@@ -476,10 +485,10 @@ export function DashboardPage() {
         />
       </div>
 
-      <div className="mt-4">
-        <div className="rounded-card border border-paper-line bg-paper-card p-4">
-          <p className="text-[11px] uppercase tracking-wide text-ink-faint">Setoran otomatis berikutnya</p>
-          {nextRecurringGoal && nextRecurringDate ? (
+      {nextRecurringGoal && nextRecurringDate && (
+        <div className="mt-4">
+          <div className="rounded-card border border-paper-line bg-paper-card p-4">
+            <p className="text-[11px] uppercase tracking-wide text-ink-faint">Setoran otomatis berikutnya</p>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-base font-semibold text-ink">{nextRecurringGoal.name}</p>
@@ -491,11 +500,9 @@ export function DashboardPage() {
                 {formatRupiah(Number(nextRecurringGoal.recurringAmount ?? 0))}
               </p>
             </div>
-          ) : (
-            <p className="mt-2 text-sm text-ink-faint">Belum ada target dengan setoran otomatis aktif.</p>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
       <section className="mt-6 rounded-card border border-paper-line bg-paper-card p-5">
         <div className="mb-4 grid gap-3 md:grid-cols-3">
@@ -551,7 +558,7 @@ export function DashboardPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-semibold text-ink">Target tabungan</h2>
-            <p className="text-xs text-ink-faint">Kelola target & rancangan anggaran AI</p>
+            <p className="text-xs text-ink-faint">Kelola target & budgeting ML</p>
           </div>
           <div className="flex items-center gap-2">
             {aiPlans.length > 0 && (
@@ -561,7 +568,7 @@ export function DashboardPage() {
                 className="flex items-center gap-1.5 rounded-lg border border-ledger-200 bg-ledger-50 px-2.5 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 transition-colors"
               >
                 <IconSparkle width={13} height={13} />
-                <span>Riwayat AI ({aiPlans.length})</span>
+                <span>Riwayat ML ({aiPlans.length})</span>
               </button>
             )}
             <button
@@ -816,11 +823,6 @@ export function DashboardPage() {
             <p className="mt-2 text-lg font-semibold text-ink">{formatRupiah(cashFlowForecast.projectedEndBalance)}</p>
             <p className="text-xs text-ink-faint">{cashFlowForecast.message}</p>
           </div>
-          <div className="rounded-2xl bg-rust-50 p-3">
-            <p className="text-[11px] uppercase tracking-wide text-rust-600">Status anggaran</p>
-            <p className="mt-2 text-lg font-semibold text-ink">{budgetStatus.status === "aman" ? "Aman" : budgetStatus.status === "hati-hati" ? "Hati-hati" : "Over budget"}</p>
-            <p className="text-xs text-ink-faint">{budgetStatus.message}</p>
-          </div>
         </div>
 
         <div className="rounded-2xl border border-paper-line bg-paper p-4">
@@ -829,42 +831,6 @@ export function DashboardPage() {
           <p className="mt-1 text-sm text-ink-faint">{formatRupiah(spendingInsight.topCategoryAmount)} dari total pengeluaran bulan ini.</p>
           <p className="mt-3 text-xs text-ledger-700">{spendingInsight.action}</p>
           <p className="mt-2 text-[11px] text-ink-soft">{spendingInsight.recommendation}</p>
-        </div>
-
-        <div className="rounded-2xl border border-paper-line bg-paper p-4">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="text-sm font-semibold text-ink">Batas pengeluaran bulan ini</p>
-            <span className="text-xs text-ink-faint">{budgetStatus.status}</span>
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min={0}
-              value={budgetLimit || ""}
-              onChange={(e) => setBudgetLimit(Number(e.target.value || 0))}
-              placeholder="Masukkan target pengeluaran"
-              className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-sm focus:border-ledger-500"
-            />
-            <button
-              type="button"
-              onClick={() => setBudgetLimit(Math.max((monthly?.total_income ?? 0) * 0.7, 0))}
-              className="rounded-lg border border-paper-line bg-white px-3 py-2 text-sm font-medium text-ink-soft"
-            >
-              Auto
-            </button>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between text-sm">
-            <span className="text-ink-faint">Pengeluaran saat ini</span>
-            <span className="font-mono font-semibold text-ink">{formatRupiah(monthly?.total_expense ?? 0)}</span>
-          </div>
-          <div className="mt-1 flex items-center justify-between text-sm">
-            <span className="text-ink-faint">Sisa anggaran</span>
-            <span className={`font-mono font-semibold ${budgetStatus.remaining >= 0 ? "text-ledger-600" : "text-rust-500"}`}>
-              {formatRupiah(budgetStatus.remaining)}
-            </span>
-          </div>
         </div>
       </section>
 

@@ -481,6 +481,7 @@ export function generateMlBudgetRecommendation(params: {
   goalName: string;
   targetAmount: number;
   fixedCostMonthly?: number;
+  targetMonths?: number;
   lifestyleMode?: "aggressive" | "balanced" | "relaxed";
   transactions?: Transaction[];
   goals?: SavingsGoal[];
@@ -490,6 +491,7 @@ export function generateMlBudgetRecommendation(params: {
     goalName,
     targetAmount,
     fixedCostMonthly = 0,
+    targetMonths,
     lifestyleMode = "balanced",
     transactions = [],
     goals = [],
@@ -510,6 +512,7 @@ export function generateMlBudgetRecommendation(params: {
     targetPrice: targetAmount,
     monthlyIncome,
     monthlyExpense: effectiveEssential,
+    targetMonths: targetMonths && targetMonths > 0 ? targetMonths : undefined,
     lifestyleMode,
   });
 

@@ -14,7 +14,10 @@ import { useSavingsGoals } from "../hooks/useSavingsGoals";
 import { currentMonthKey } from "../utils/formatDate";
 import { formatRupiah } from "../utils/formatCurrency";
 import { calculateJajanBudgetGuide } from "../utils/budgetInsight";
-import { evaluateAndTriggerBudgetAlerts } from "../utils/notificationService";
+import {
+  evaluateAndTriggerBudgetAlerts,
+  sendTransactionActivityNotification,
+} from "../utils/notificationService";
 import { exportMonthlyRecapExcel } from "../utils/excelExport";
 import { categoryNameOf, type Transaction } from "../types";
 import type { MlBudgetRecommendation } from "../services/smartBudgetEngine";
@@ -87,7 +90,20 @@ export function TransactionsPage() {
           type: result.highestLevel === "over-budget" ? "over" : "warning",
           text: result.summaryBanner,
         });
+      } else {
+        void sendTransactionActivityNotification({
+          type: "expense",
+          amount: Number(input.amount),
+          description: input.description,
+          guide: projectedGuide,
+        });
       }
+    } else {
+      void sendTransactionActivityNotification({
+        type: "income",
+        amount: Number(input.amount),
+        description: input.description,
+      });
     }
   }
 

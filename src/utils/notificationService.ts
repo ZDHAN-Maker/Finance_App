@@ -83,12 +83,12 @@ export async function sendDeviceNotification(title: string, options: Notificatio
 export async function sendBudgetLimitNotification(guide: JajanBudgetGuide): Promise<boolean> {
   const statusLabel =
     guide.jajanStatus === "over-budget"
-      ? "⚠️ Over Budget!"
+      ? "Over Budget"
       : guide.jajanStatus === "waspada"
-      ? "⚡ Waspada Jajan"
-      : "✓ Anggaran Aman";
+      ? "Waspada Jajan"
+      : "Anggaran Aman";
 
-  const title = `💰 Batasan Keuangan & Jajan (${statusLabel})`;
+  const title = `D'Cash - Batasan Keuangan & Jajan (${statusLabel})`;
   const sisaJajanStr =
     guide.todayJajanRemaining >= 0
       ? formatRupiah(guide.todayJajanRemaining)
@@ -292,9 +292,9 @@ export async function evaluateAndTriggerBudgetAlerts(params: {
 
   const primary = savedAlerts.find((a) => a.level === "over-budget") ?? savedAlerts[0];
   const notifTitle = hasOverBudget
-    ? `⚠️ Peringatan Batas Belanja Terlampaui!`
-    : `⚡ Pengingat Batas Belanja`;
-  const notifBody = savedAlerts.map((a) => `• ${a.message}`).join("\n");
+    ? "D'Cash - Peringatan Batas Belanja Terlampaui"
+    : "D'Cash - Pengingat Batas Belanja";
+  const notifBody = savedAlerts.map((a) => `- ${a.message}`).join("\n");
 
   await sendDeviceNotification(notifTitle, {
     body: notifBody,
@@ -313,8 +313,8 @@ export async function evaluateAndTriggerBudgetAlerts(params: {
   }
 
   const summaryBanner = hasOverBudget
-    ? `⚠️ ${primary.title} ${primary.message}${telegramSent ? " (Alert terkirim ke Telegram)" : ""}`
-    : `⚡ ${primary.title} ${primary.message}`;
+    ? `${primary.title} ${primary.message}${telegramSent ? " (Alert terkirim ke Telegram)" : ""}`
+    : `${primary.title} ${primary.message}`;
 
   return {
     alerts: savedAlerts,
@@ -322,5 +322,36 @@ export async function evaluateAndTriggerBudgetAlerts(params: {
     summaryBanner,
     telegramSent,
   };
+}
+
+/**
+ * Mengirim notifikasi HP setiap kali ada transaksi pemasukan atau pengeluaran baru.
+ */
+export async function sendTransactionActivityNotification(params: {
+  type: "income" | "expense";
+  amount: number;
+  description?: string;
+  guide?: JajanBudgetGuide;
+}): Promise<boolean> {
+  const { type, amount, description, guide } = params;
+  const note = description?.trim() ? ` (${description.trim()})` : "";
+
+  if (type === "income") {
+    return sendDeviceNotification("D'Cash - Pemasukan Dicatat", {
+      body: `+${formatRupiah(amount)}${note} telah ditambahkan ke kas bulan ini.`,
+      tag: `tx-income-${Date.now()}`,
+      data: { url: "/dashboard" },
+    });
+  }
+
+  const sisaInfo = guide
+    ? ` Sisa belanja aman hari ini: ${formatRupiah(guide.todayTotalRemaining)} | Sisa jajan: ${formatRupiah(Math.max(guide.todayJajanRemaining, 0))}.`
+    : "";
+
+  return sendDeviceNotification("D'Cash - Pengeluaran Dicatat", {
+    body: `-${formatRupiah(amount)}${note}.${sisaInfo}`,
+    tag: `tx-expense-${Date.now()}`,
+    data: { url: "/dashboard" },
+  });
 }
 

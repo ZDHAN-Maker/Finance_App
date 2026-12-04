@@ -34,6 +34,7 @@ export function MlBudgetPlannerTab({
   const [goalName, setGoalName] = useState("");
   const [targetAmount, setTargetAmount] = useState("");
   const [fixedCost, setFixedCost] = useState("");
+  const [targetMonths, setTargetMonths] = useState("");
   const [lifestyleMode, setLifestyleMode] = useState<"aggressive" | "balanced" | "relaxed">("balanced");
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +43,7 @@ export function MlBudgetPlannerTab({
   const numericIncome = Number(monthlyIncome);
   const numericTarget = Number(targetAmount);
   const numericFixed = Number(fixedCost) || 0;
+  const numericMonths = Number(targetMonths) || 0;
 
   const recommendation = useMemo(() => {
     if (
@@ -59,11 +61,12 @@ export function MlBudgetPlannerTab({
       goalName: goalName.trim(),
       targetAmount: numericTarget,
       fixedCostMonthly: numericFixed > 0 ? numericFixed : 0,
+      targetMonths: numericMonths > 0 ? numericMonths : undefined,
       lifestyleMode,
       transactions,
       goals,
     });
-  }, [numericIncome, goalName, numericTarget, numericFixed, lifestyleMode, transactions, goals]);
+  }, [numericIncome, goalName, numericTarget, numericFixed, numericMonths, lifestyleMode, transactions, goals]);
 
   async function handleApply() {
     if (!recommendation) return;
@@ -171,7 +174,7 @@ export function MlBudgetPlannerTab({
         </div>
       </div>
 
-      {/* Input Opsional: Biaya Tetap & Mode Kecepatan */}
+      {/* Input Opsional: Biaya Tetap, Target Waktu & Mode Kecepatan */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-medium text-ink-soft">
@@ -190,9 +193,26 @@ export function MlBudgetPlannerTab({
 
         <div>
           <label className="mb-1 block text-xs font-medium text-ink-soft">
-            Mode Kecepatan Goals
+            Target Waktu (Bulan) <span className="text-ink-faint">(Opsional)</span>
           </label>
-          <div className="grid grid-cols-3 gap-1">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={120}
+            value={targetMonths}
+            onChange={(e) => setTargetMonths(e.target.value)}
+            placeholder="Otomatis jika kosong"
+            className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-xs tabular-nums focus:border-ledger-500"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label className="mb-1 block text-xs font-medium text-ink-soft">
+          Mode Kecepatan Goals
+        </label>
+        <div className="grid grid-cols-3 gap-1.5">
             {(
               [
                 { id: "aggressive", label: "Cepat" },
@@ -214,7 +234,6 @@ export function MlBudgetPlannerTab({
               </button>
             ))}
           </div>
-        </div>
       </div>
 
       {/* Output Rekomendasi Machine Learning */}
