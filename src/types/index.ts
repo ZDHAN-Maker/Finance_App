@@ -50,10 +50,21 @@ export interface SummaryCategories {
   breakdown: CategoryBreakdownItem[];
 }
 
+export interface MonthlyTrendItem {
+  month: string; // YYYY-MM
+  label: string;
+  total_income: number;
+  total_expense: number;
+  net: number;
+}
+
 export interface AppUserProfile {
   id: string;
   name: string | null;
   telegram_connected: boolean;
+  monthly_budget_limit?: number | null;
+  monthly_jajan_budget?: number | null;
+  starting_balance?: number | null;
 }
 
 export function categoryNameOf(t: Pick<Transaction, "categories">): string | null {

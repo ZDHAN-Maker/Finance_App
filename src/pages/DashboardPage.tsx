@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Layout } from "../components/Layout";
 import { PassbookBalanceCard } from "../components/PassbookBalanceCard";
 import { CategoryDonutChart } from "../components/CategoryDonutChart";
+import { MonthlyTrendChart } from "../components/MonthlyTrendChart";
 import { TransactionRow } from "../components/TransactionRow";
 import { EmptyState } from "../components/EmptyState";
 import { Skeleton } from "../components/Skeleton";
@@ -15,13 +16,26 @@ import { useSavingsGoals } from "../hooks/useSavingsGoals";
 import { currentMonthKey } from "../utils/formatDate";
 import { formatRupiah } from "../utils/formatCurrency";
 import { calculateGoalProgress, summarizeGoalHistory, summarizeGoalPriority, summarizeSavingsPortfolio, summarizeSavingsTrend } from "../utils/savingsGoals";
-import { getBudgetHealth, getCashFlowForecast, getBudgetSplit, getDailySpendingGuide, getFinancialHealthSummary, getSpendingInsight, calculateJajanBudgetGuide } from "../utils/budgetInsight";
+import { getCashFlowForecast, getBudgetSplit, getDailySpendingGuide, getFinancialHealthSummary, getSpendingInsight, calculateJajanBudgetGuide } from "../utils/budgetInsight";
 import { getNextRecurringDepositDate } from "../utils/savingsGoals";
-import { IconPlus, IconTrash, IconSparkle } from "../components/Icons";
+import { IconDownload, IconPlus, IconTrash, IconSparkle } from "../components/Icons";
 import { getAiPlanHistory, updateAiPlanStatus, type AiBudgetPlan } from "../utils/aiPlanManager";
-import { useNavigate } from "react-router-dom";
 import { DailyJajanCard } from "../components/DailyJajanCard";
-import { checkAndSendDailyBriefing } from "../utils/notificationService";
+import {
+  checkAndSendDailyBriefing,
+  evaluateAndTriggerBudgetAlerts,
+  sendDeviceNotification,
+  sendTransactionActivityNotification,
+} from "../utils/notificationService";
+import { exportMonthlyRecapExcel } from "../utils/excelExport";
+import { categoryNameOf, type AppUserProfile } from "../types";
+import type { MlBudgetRecommendation } from "../services/smartBudgetEngine";
+import { api } from "../services/api";
+import {
+  getDueRecurringRules,
+  markRecurringApplied,
+} from "../utils/recurringTransactions";
+import { evaluateCategoryBudgetStatus } from "../utils/categoryBudgets";
 
 function formatDate(idDate: string) {
   return new Date(`${idDate}T00:00:00`).toLocaleDateString("id-ID", {
@@ -51,9 +65,10 @@ export function DashboardPage() {
   const [showAiHistoryModal, setShowAiHistoryModal] = useState(false);
   const [aiPlans, setAiPlans] = useState<AiBudgetPlan[]>(() => getAiPlanHistory());
   const [goalTab, setGoalTab] = useState<"all" | "active" | "completed">("all");
-  const navigate = useNavigate();
 
   const [showBudgetModal, setShowBudgetModal] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
+  const [thresholdBanner, setThresholdBanner] = useState<{ type: "info" | "warning" | "over"; text: string } | null>(null);
   const [budgetLimit, setBudgetLimit] = useState<number>(() => {
     if (typeof window === "undefined") return 0;
     const saved = Number(localStorage.getItem("kas-budget-limit") ?? "0");
@@ -80,7 +95,68 @@ export function DashboardPage() {
     };
   }, []);
 
-  const { total, monthly, categoryBreakdown, loading: summaryLoading, refetch: refetchSummary } = useSummary(monthKey);
+  // Sinkronisasi batas anggaran dari cloud (/api/auth/me) agar Web, HP, & Telegram sama
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<{ data: AppUserProfile }>("/auth/me")
+      .then((res) => {
+        if (cancelled || !res.data) return;
+        const cloudLimit = Number(res.data.monthly_budget_limit ?? 0);
+        const cloudJajan = Number(res.data.monthly_jajan_budget ?? 0);
+        if (cloudLimit > 0) {
+          setBudgetLimit(cloudLimit);
+          localStorage.setItem("kas-budget-limit", String(cloudLimit));
+        }
+        if (cloudJajan > 0) {
+          localStorage.setItem("kas-jajan-budget", String(cloudJajan));
+        }
+      })
+      .catch(() => {
+        // Fallback ke localStorage jika offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Jalankan transaksi rutin (gaji/tagihan bulanan) yang sudah jatuh tempo bulan ini
+  useEffect(() => {
+    const dueRules = getDueRecurringRules();
+    if (dueRules.length === 0) return;
+
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const todayStr = now.toISOString().slice(0, 10);
+
+    markRecurringApplied(
+      dueRules.map((r) => r.id),
+      currentMonth
+    );
+
+    void (async () => {
+      for (const rule of dueRules) {
+        try {
+          await createTransaction({
+            type: rule.type,
+            amount: rule.amount,
+            description: `${rule.description} (Rutin Otomatis)`,
+            category_id: rule.category_id,
+            transaction_date: todayStr,
+          });
+        } catch {
+          // Abaikan jika gagal sementara
+        }
+      }
+      await Promise.all([refetchSummary(), refetchTransactions()]);
+      void sendDeviceNotification("D'Cash - Jadwal Rutin Dicatat", {
+        body: `${dueRules.length} transaksi rutin bulan ini (${dueRules.map((r) => r.description).join(", ")}) otomatis dicatat.`,
+      });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const { total, monthly, categoryBreakdown, trend, loading: summaryLoading, refetch: refetchSummary } = useSummary(monthKey);
   const { categories } = useCategories();
   const {
     transactions: recent,
@@ -138,11 +214,6 @@ export function DashboardPage() {
     return goals;
   }, [goals, goalTab]);
 
-  const budgetStatus = getBudgetHealth(
-    monthly?.total_income ?? 0,
-    monthly?.total_expense ?? 0,
-    budgetLimit || baseBudget.budgetLimitDefault
-  );
   const financialHealth = useMemo(
     () =>
       getFinancialHealthSummary(
@@ -223,7 +294,133 @@ export function DashboardPage() {
 
   async function handleCreate(input: Parameters<typeof createTransaction>[0]) {
     await createTransaction(input);
+
+    if (input.type === "expense") {
+      const projectedIncome = (monthly?.total_income ?? 0);
+      const projectedExpense = (monthly?.total_expense ?? 0) + Number(input.amount);
+      const projectedTx = [
+        ...recent.map((t) => ({
+          type: t.type,
+          amount: Number(t.amount),
+          transaction_date: t.transaction_date,
+          category_name: categoryNameOf(t) ?? categories.find((c) => c.id === t.category_id)?.name ?? null,
+        })),
+        {
+          type: input.type,
+          amount: Number(input.amount),
+          transaction_date: input.transaction_date,
+          category_name: categories.find((c) => c.id === input.category_id)?.name ?? null,
+        },
+      ];
+
+      const projectedGuide = calculateJajanBudgetGuide({
+        monthlyIncome: projectedIncome,
+        monthlyExpense: projectedExpense,
+        budgetLimit: budgetLimit || baseBudget.budgetLimitDefault,
+        transactions: projectedTx,
+      });
+
+      const alertResult = await evaluateAndTriggerBudgetAlerts({
+        guide: projectedGuide,
+        monthKey,
+        dateStr: input.transaction_date,
+        triggerSource: "pwa",
+      });
+
+      if (alertResult.summaryBanner) {
+        setThresholdBanner({
+          type: alertResult.highestLevel === "over-budget" ? "over" : "warning",
+          text: alertResult.summaryBanner,
+        });
+      } else {
+        // Cek batas per kategori jika diatur user
+        const catId = input.category_id;
+        const catName = categories.find((c) => c.id === catId)?.name ?? "Kategori";
+        const catSpentBefore =
+          categoryBreakdown?.breakdown.find((b) => b.category_id === catId || b.name === catName)?.amount ?? 0;
+        const catStatus = evaluateCategoryBudgetStatus(catId, catSpentBefore + Number(input.amount));
+
+        if (catStatus.level === "over-budget") {
+          const msg = `Kategori "${catName}" melebihi plafon ${formatRupiah(catStatus.limit)} (+${formatRupiah(catStatus.excess)}).`;
+          setThresholdBanner({ type: "over", text: msg });
+          void sendDeviceNotification(`D'Cash - Plafon ${catName} Terlampaui`, { body: msg });
+        } else if (catStatus.level === "warning") {
+          const msg = `Kategori "${catName}" sudah mencapai >=80% dari plafon ${formatRupiah(catStatus.limit)}.`;
+          setThresholdBanner({ type: "warning", text: msg });
+          void sendDeviceNotification(`D'Cash - Pengingat Plafon ${catName}`, { body: msg });
+        } else {
+          void sendTransactionActivityNotification({
+            type: "expense",
+            amount: Number(input.amount),
+            description: input.description,
+            guide: projectedGuide,
+          });
+        }
+      }
+    } else {
+      void sendTransactionActivityNotification({
+        type: "income",
+        amount: Number(input.amount),
+        description: input.description,
+      });
+    }
+
     await Promise.all([refetchSummary(), refetchTransactions()]);
+  }
+
+  async function handleApplyMlPlan(result: MlBudgetRecommendation) {
+    await addGoal({
+      name: result.breakdown.itemName,
+      targetAmount: result.breakdown.targetPrice,
+      currentAmount: 0,
+      deadline: result.breakdown.deadlineDate,
+      reminderDays: 7,
+      recurringAmount: result.breakdown.targetSavingsMonthly,
+      recurringDay: 25,
+    });
+
+    setBudgetLimit(result.monthlyBudgetLimit);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("kas-budget-limit", String(result.monthlyBudgetLimit));
+      localStorage.setItem("kas-jajan-budget", String(result.breakdown.jajanMonthly));
+    }
+
+    void api
+      .put("/auth/me", {
+        monthly_budget_limit: result.monthlyBudgetLimit,
+        monthly_jajan_budget: result.breakdown.jajanMonthly,
+      })
+      .catch(() => {});
+
+    setThresholdBanner({
+      type: "info",
+      text: `✓ Budgeting ML diterapkan! Target "${result.breakdown.itemName}" & batas harian (${formatRupiah(result.dailyTotalLimit)}/hari, jajan ${formatRupiah(result.breakdown.jajanDaily)}/hari) sudah aktif.`,
+    });
+  }
+
+  async function handleExportExcel() {
+    setExportingExcel(true);
+    try {
+      const fileName = await exportMonthlyRecapExcel({
+        monthKey,
+        transactions: recent,
+        monthlyIncome: monthly?.total_income ?? 0,
+        monthlyExpense: monthly?.total_expense ?? 0,
+        categoryBreakdown: categoryBreakdown?.breakdown ?? [],
+        guide: jajanGuide,
+      });
+      setThresholdBanner({
+        type: "info",
+        text: `✓ Rekap Excel bulanan (${fileName}) berhasil diunduh!`,
+      });
+    } catch (err) {
+      setThresholdBanner({
+        type: "over",
+        text: `Gagal mengekspor Excel: ${(err as Error).message}`,
+      });
+    } finally {
+      setExportingExcel(false);
+    }
   }
 
   function handleSaveGoal(e: React.FormEvent) {
@@ -287,8 +484,40 @@ export function DashboardPage() {
     <Layout>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-semibold text-ink">Dashboard</h1>
-        <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={exportingExcel || summaryLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ledger-300 bg-ledger-50 px-3 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 disabled:opacity-50"
+          >
+            <IconDownload width={14} height={14} />
+            <span>{exportingExcel ? "Menyiapkan..." : "Export Excel"}</span>
+          </button>
+          <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
+        </div>
       </div>
+
+      {thresholdBanner && (
+        <div
+          className={`mb-4 flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs font-medium ${
+            thresholdBanner.type === "over"
+              ? "border-rose-300 bg-rose-50 text-rose-800"
+              : thresholdBanner.type === "warning"
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-emerald-300 bg-emerald-50 text-emerald-800"
+          }`}
+        >
+          <span>{thresholdBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setThresholdBanner(null)}
+            className="font-semibold opacity-70 hover:opacity-100"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
 
       {summaryLoading && !total ? (
         <Skeleton className="h-40 w-full" />
@@ -349,10 +578,10 @@ export function DashboardPage() {
         />
       </div>
 
-      <div className="mt-4">
-        <div className="rounded-card border border-paper-line bg-paper-card p-4">
-          <p className="text-[11px] uppercase tracking-wide text-ink-faint">Setoran otomatis berikutnya</p>
-          {nextRecurringGoal && nextRecurringDate ? (
+      {nextRecurringGoal && nextRecurringDate && (
+        <div className="mt-4">
+          <div className="rounded-card border border-paper-line bg-paper-card p-4">
+            <p className="text-[11px] uppercase tracking-wide text-ink-faint">Setoran otomatis berikutnya</p>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-base font-semibold text-ink">{nextRecurringGoal.name}</p>
@@ -364,11 +593,9 @@ export function DashboardPage() {
                 {formatRupiah(Number(nextRecurringGoal.recurringAmount ?? 0))}
               </p>
             </div>
-          ) : (
-            <p className="mt-2 text-sm text-ink-faint">Belum ada target dengan setoran otomatis aktif.</p>
-          )}
+          </div>
         </div>
-      </div>
+      )}
 
       <section className="mt-6 rounded-card border border-paper-line bg-paper-card p-5">
         <div className="mb-4 grid gap-3 md:grid-cols-3">
@@ -424,7 +651,7 @@ export function DashboardPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-semibold text-ink">Target tabungan</h2>
-            <p className="text-xs text-ink-faint">Kelola target & rancangan anggaran AI</p>
+            <p className="text-xs text-ink-faint">Kelola target & budgeting ML</p>
           </div>
           <div className="flex items-center gap-2">
             {aiPlans.length > 0 && (
@@ -434,7 +661,7 @@ export function DashboardPage() {
                 className="flex items-center gap-1.5 rounded-lg border border-ledger-200 bg-ledger-50 px-2.5 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 transition-colors"
               >
                 <IconSparkle width={13} height={13} />
-                <span>Riwayat AI ({aiPlans.length})</span>
+                <span>Riwayat ML ({aiPlans.length})</span>
               </button>
             )}
             <button
@@ -689,11 +916,6 @@ export function DashboardPage() {
             <p className="mt-2 text-lg font-semibold text-ink">{formatRupiah(cashFlowForecast.projectedEndBalance)}</p>
             <p className="text-xs text-ink-faint">{cashFlowForecast.message}</p>
           </div>
-          <div className="rounded-2xl bg-rust-50 p-3">
-            <p className="text-[11px] uppercase tracking-wide text-rust-600">Status anggaran</p>
-            <p className="mt-2 text-lg font-semibold text-ink">{budgetStatus.status === "aman" ? "Aman" : budgetStatus.status === "hati-hati" ? "Hati-hati" : "Over budget"}</p>
-            <p className="text-xs text-ink-faint">{budgetStatus.message}</p>
-          </div>
         </div>
 
         <div className="rounded-2xl border border-paper-line bg-paper p-4">
@@ -703,42 +925,6 @@ export function DashboardPage() {
           <p className="mt-3 text-xs text-ledger-700">{spendingInsight.action}</p>
           <p className="mt-2 text-[11px] text-ink-soft">{spendingInsight.recommendation}</p>
         </div>
-
-        <div className="rounded-2xl border border-paper-line bg-paper p-4">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="text-sm font-semibold text-ink">Batas pengeluaran bulan ini</p>
-            <span className="text-xs text-ink-faint">{budgetStatus.status}</span>
-          </div>
-
-          <div className="flex gap-2">
-            <input
-              type="number"
-              min={0}
-              value={budgetLimit || ""}
-              onChange={(e) => setBudgetLimit(Number(e.target.value || 0))}
-              placeholder="Masukkan target pengeluaran"
-              className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-sm focus:border-ledger-500"
-            />
-            <button
-              type="button"
-              onClick={() => setBudgetLimit(Math.max((monthly?.total_income ?? 0) * 0.7, 0))}
-              className="rounded-lg border border-paper-line bg-white px-3 py-2 text-sm font-medium text-ink-soft"
-            >
-              Auto
-            </button>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between text-sm">
-            <span className="text-ink-faint">Pengeluaran saat ini</span>
-            <span className="font-mono font-semibold text-ink">{formatRupiah(monthly?.total_expense ?? 0)}</span>
-          </div>
-          <div className="mt-1 flex items-center justify-between text-sm">
-            <span className="text-ink-faint">Sisa anggaran</span>
-            <span className={`font-mono font-semibold ${budgetStatus.remaining >= 0 ? "text-ledger-600" : "text-rust-500"}`}>
-              {formatRupiah(budgetStatus.remaining)}
-            </span>
-          </div>
-        </div>
       </section>
 
       <section className="mt-6 rounded-card border border-paper-line bg-paper-card p-5">
@@ -747,6 +933,20 @@ export function DashboardPage() {
           <Skeleton className="h-44 w-full" />
         ) : (
           <CategoryDonutChart breakdown={categoryBreakdown?.breakdown ?? []} />
+        )}
+      </section>
+
+      <section className="mt-6 rounded-card border border-paper-line bg-paper-card p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-semibold text-ink">Perbandingan 6 bulan</h2>
+            <p className="text-xs text-ink-faint">Pemasukan (hijau) vs Pengeluaran (maroon)</p>
+          </div>
+        </div>
+        {summaryLoading && trend.length === 0 ? (
+          <Skeleton className="h-48 w-full" />
+        ) : (
+          <MonthlyTrendChart data={trend} />
         )}
       </section>
 
@@ -777,8 +977,8 @@ export function DashboardPage() {
 
       <button
         onClick={() => setShowAddForm(true)}
-        aria-label="Tambah transaksi"
-        className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom)+8px)] right-20 z-20 flex h-12 w-12 items-center justify-center rounded-full bg-ledger-500 text-white shadow-card hover:bg-ledger-600 md:bottom-6 md:right-20"
+        aria-label="Tambah transaksi atau atur budgeting ML"
+        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-ledger-500 text-white shadow-card hover:bg-ledger-600 md:bottom-8 md:right-8"
       >
         <IconPlus width={22} height={22} />
       </button>
@@ -788,6 +988,10 @@ export function DashboardPage() {
           categories={categories}
           onSubmit={handleCreate}
           onClose={() => setShowAddForm(false)}
+          transactions={recent}
+          goals={goals}
+          defaultMonthlyIncome={monthly?.total_income ?? 0}
+          onApplyMlPlan={handleApplyMlPlan}
         />
       )}
 
@@ -892,16 +1096,16 @@ export function DashboardPage() {
       )}
 
       {showAiHistoryModal && (
-        <Modal title="Riwayat Rancangan Anggaran AI" onClose={() => setShowAiHistoryModal(false)}>
+        <Modal title="Riwayat Rancangan Anggaran" onClose={() => setShowAiHistoryModal(false)}>
           <div className="space-y-4">
             <p className="text-xs text-ink-faint">
-              Daftar seluruh rancangan tabungan dan anggaran yang pernah disetujui & diterapkan oleh Gemini AI.
+              Daftar seluruh rancangan tabungan dan anggaran yang pernah disetujui & diterapkan.
             </p>
 
             {aiPlans.length === 0 ? (
               <EmptyState
-                title="Belum ada riwayat rancangan AI"
-                description="Gunakan fitur AI Keuangan atau AI Planner untuk membuat rancangan tabungan otomatis."
+                title="Belum ada riwayat rancangan"
+                description="Gunakan tombol + (Atur Keuangan ML) untuk membuat rancangan tabungan & budgeting otomatis."
               />
             ) : (
               <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
@@ -1000,12 +1204,12 @@ export function DashboardPage() {
                 type="button"
                 onClick={() => {
                   setShowAiHistoryModal(false);
-                  navigate("/ai-planner");
+                  setShowAddForm(true);
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-ledger-500 py-2.5 text-xs font-semibold text-white hover:bg-ledger-600 transition-colors"
               >
                 <IconSparkle width={14} height={14} />
-                <span>+ Buat Rancangan Target Baru (AI Planner)</span>
+                <span>+ Buat Rancangan Baru (ML Budgeter)</span>
               </button>
             </div>
           </div>
@@ -1053,6 +1257,7 @@ export function DashboardPage() {
                   if (Number.isFinite(val) && val >= 0) {
                     setBudgetLimit(val);
                     localStorage.setItem("kas-budget-limit", String(val));
+                    void api.put("/auth/me", { monthly_budget_limit: val }).catch(() => {});
                     window.dispatchEvent(new CustomEvent("kas-data-updated"));
                     setShowBudgetModal(false);
                   }

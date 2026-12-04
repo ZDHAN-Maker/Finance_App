@@ -29,11 +29,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     else totalExpense += Number(row.amount);
   }
 
-  // Catatan: MVP belum punya konsep "saldo awal" per user, jadi saldo
-  // dihitung murni dari total pemasukan - total pengeluaran yang tercatat
-  // (baseline 0). Field "starting_balance" disiapkan untuk pengembangan
-  // lanjutan (lihat README bagian "Yang belum diimplementasikan").
-  const startingBalance = 0;
+  let startingBalance = 0;
+  const { data: userExtra } = await supabase
+    .from("users")
+    .select("starting_balance")
+    .eq("id", appUser.id)
+    .maybeSingle();
+
+  if (userExtra && userExtra.starting_balance !== null && userExtra.starting_balance !== undefined) {
+    startingBalance = Number(userExtra.starting_balance) || 0;
+  }
+
   const balance = startingBalance + totalIncome - totalExpense;
 
   res.status(200).json({

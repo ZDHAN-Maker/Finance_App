@@ -1,5 +1,8 @@
 import { formatRupiah } from "../utils/formatCurrency";
 import type { AiBudgetPlan } from "../utils/aiPlanManager";
+import { isJajanCategory } from "../utils/budgetInsight";
+import { categoryNameOf, type Transaction } from "../types";
+import type { SavingsGoal } from "../utils/savingsGoals";
 
 export interface SmartPlannerInput {
   /** Nama barang atau tujuan tabungan (contoh: "Motor Honda Vario 160", "iPhone 15") */
@@ -345,5 +348,224 @@ ${JSON.stringify(
     breakdown,
     planMarkdown,
     planData,
+  };
+}
+
+// ===========================================================================
+// Machine Learning Personal Financial Profiler & Budget Optimizer
+// ===========================================================================
+
+export interface MlUserProfileInsights {
+  dataConfidence: "high" | "medium" | "cold-start";
+  expenseTxCount: number;
+  learnedEssentialMonthly: number;
+  learnedJajanMonthly: number;
+  volatilityLabel: "Stabil" | "Moderat" | "Fluktuatif";
+  volatilityBufferPct: number;
+  activeGoalsCommitment: number;
+  insightsText: string[];
+}
+
+export interface MlBudgetRecommendation extends SmartPlanResult {
+  profile: MlUserProfileInsights;
+  dailyTotalLimit: number;
+  livingNeedsWeekly: number;
+  livingNeedsDaily: number;
+  monthlyBudgetLimit: number;
+  recommendedNotes: string[];
+}
+
+/**
+ * Menganalisis riwayat transaksi & target tabungan aktif milik user
+ * untuk menemukan baseline kebutuhan pokok, pola jajan, dan volatilitas belanja.
+ */
+export function analyzeUserFinancialProfile(
+  transactions: Transaction[],
+  goals: SavingsGoal[] = [],
+  monthlyIncome = 0
+): MlUserProfileInsights {
+  const expenses = transactions.filter((t) => t.type === "expense");
+  const expenseTxCount = expenses.length;
+
+  let totalEssential = 0;
+  let totalJajan = 0;
+  const dailyTotals = new Map<string, number>();
+
+  for (const tx of expenses) {
+    const amt = Number(tx.amount || 0);
+    const cat = categoryNameOf(tx);
+    if (isJajanCategory(cat)) {
+      totalJajan += amt;
+    } else {
+      totalEssential += amt;
+    }
+    dailyTotals.set(tx.transaction_date, (dailyTotals.get(tx.transaction_date) ?? 0) + amt);
+  }
+
+  // Hitung koefisien variasi belanja harian untuk menentukan safety buffer
+  const dayValues = Array.from(dailyTotals.values());
+  let volatilityLabel: MlUserProfileInsights["volatilityLabel"] = "Stabil";
+  let volatilityBufferPct = 0.05;
+
+  if (dayValues.length >= 3) {
+    const mean = dayValues.reduce((s, v) => s + v, 0) / dayValues.length;
+    const variance = dayValues.reduce((s, v) => s + (v - mean) ** 2, 0) / dayValues.length;
+    const cv = mean > 0 ? Math.sqrt(variance) / mean : 0;
+    if (cv >= 0.85) {
+      volatilityLabel = "Fluktuatif";
+      volatilityBufferPct = 0.1;
+    } else if (cv >= 0.45) {
+      volatilityLabel = "Moderat";
+      volatilityBufferPct = 0.07;
+    }
+  }
+
+  const activeGoalsCommitment = goals
+    .filter((g) => Number(g.currentAmount) < Number(g.targetAmount))
+    .reduce((sum, g) => sum + Number(g.recurringAmount || 0), 0);
+
+  let dataConfidence: MlUserProfileInsights["dataConfidence"] = "cold-start";
+  if (expenseTxCount >= 10) dataConfidence = "high";
+  else if (expenseTxCount >= 3) dataConfidence = "medium";
+
+  // Estimasi baseline jika histori masih sedikit (klaster penghasilan)
+  const fallbackEssential =
+    monthlyIncome > 0 ? Math.round((monthlyIncome * 0.48) / 50000) * 50000 : 1500000;
+  const learnedEssentialMonthly =
+    expenseTxCount >= 3 && totalEssential > 0
+      ? Math.round(totalEssential / 25000) * 25000
+      : fallbackEssential;
+
+  const learnedJajanMonthly =
+    expenseTxCount >= 3 && totalJajan > 0
+      ? Math.round(totalJajan / 25000) * 25000
+      : Math.round((monthlyIncome * 0.18) / 25000) * 25000;
+
+  const insightsText: string[] = [];
+  if (dataConfidence === "cold-start") {
+    insightsText.push(
+      "Histori transaksi masih minim (<3), ML memakai model profil gaji standar Indonesia."
+    );
+  } else {
+    insightsText.push(
+      `ML menganalisis ${expenseTxCount} transaksi kamu: pengeluaran pokok ±${formatRupiah(learnedEssentialMonthly)} & jajan ±${formatRupiah(learnedJajanMonthly)}.`
+    );
+  }
+  insightsText.push(
+    `Pola belanja harian terdeteksi ${volatilityLabel} → dana cadangan disesuaikan ${(volatilityBufferPct * 100).toFixed(0)}%.`
+  );
+  if (activeGoalsCommitment > 0) {
+    insightsText.push(
+      `Terdeteksi komitmen tabungan aktif sebesar ${formatRupiah(activeGoalsCommitment)}/bulan.`
+    );
+  }
+
+  return {
+    dataConfidence,
+    expenseTxCount,
+    learnedEssentialMonthly,
+    learnedJajanMonthly,
+    volatilityLabel,
+    volatilityBufferPct,
+    activeGoalsCommitment,
+    insightsText,
+  };
+}
+
+/**
+ * Menghasilkan rekomendasi budgeting lengkap dari Machine Learning
+ * berdasarkan Gaji Bulanan, Goals, Biaya Tetap (opsional), dan histori transaksi.
+ */
+export function generateMlBudgetRecommendation(params: {
+  monthlyIncome: number;
+  goalName: string;
+  targetAmount: number;
+  fixedCostMonthly?: number;
+  targetMonths?: number;
+  lifestyleMode?: "aggressive" | "balanced" | "relaxed";
+  transactions?: Transaction[];
+  goals?: SavingsGoal[];
+}): MlBudgetRecommendation {
+  const {
+    monthlyIncome,
+    goalName,
+    targetAmount,
+    fixedCostMonthly = 0,
+    targetMonths,
+    lifestyleMode = "balanced",
+    transactions = [],
+    goals = [],
+  } = params;
+
+  const profile = analyzeUserFinancialProfile(transactions, goals, monthlyIncome);
+
+  // Tentukan kebutuhan pokok efektif: prioritaskan input fixedCost, jika kosong pakai hasil analisis ML
+  const effectiveEssential =
+    fixedCostMonthly > 0
+      ? fixedCostMonthly
+      : profile.dataConfidence !== "cold-start" && profile.learnedEssentialMonthly > 0
+        ? Math.min(profile.learnedEssentialMonthly, Math.round(monthlyIncome * 0.65))
+        : undefined;
+
+  const baseResult = calculateSmartBudgetPlan({
+    itemName: goalName,
+    targetPrice: targetAmount,
+    monthlyIncome,
+    monthlyExpense: effectiveEssential,
+    targetMonths: targetMonths && targetMonths > 0 ? targetMonths : undefined,
+    lifestyleMode,
+  });
+
+  // Sesuaikan dana darurat berdasarkan volatilitas ML
+  const mlEmergency = Math.max(
+    baseResult.breakdown.emergencyBuffer,
+    Math.round((monthlyIncome * profile.volatilityBufferPct) / 25000) * 25000
+  );
+
+  const livingNeeds = baseResult.breakdown.livingNeeds;
+  const targetSavingsMonthly = baseResult.breakdown.targetSavingsMonthly;
+  const adjustedJajanMonthly = Math.max(
+    0,
+    monthlyIncome - livingNeeds - targetSavingsMonthly - mlEmergency
+  );
+  const adjustedJajanDaily = Math.floor(adjustedJajanMonthly / 30);
+  const adjustedJajanWeekly = Math.floor(adjustedJajanMonthly / 4);
+
+  const monthlyBudgetLimit = livingNeeds + adjustedJajanMonthly;
+  const dailyTotalLimit = Math.round(monthlyBudgetLimit / 30);
+  const livingNeedsWeekly = Math.round(livingNeeds / 4);
+  const livingNeedsDaily = Math.round(livingNeeds / 30);
+
+  const recommendedNotes: string[] = [...profile.insightsText];
+  if (adjustedJajanDaily < 20000 && monthlyIncome > 0) {
+    recommendedNotes.push(
+      "Jatah jajan harian cukup ketat (<Rp 20rb/hari). Pertimbangkan mode Seimbang/Santai jika terasa berat."
+    );
+  } else {
+    recommendedNotes.push(
+      `Dengan batas belanja ${formatRupiah(dailyTotalLimit)}/hari (termasuk jajan ${formatRupiah(adjustedJajanDaily)}/hari), target "${goalName}" diproyeksikan tercapai dalam ${baseResult.breakdown.monthsToReach} bulan.`
+    );
+  }
+
+  return {
+    ...baseResult,
+    breakdown: {
+      ...baseResult.breakdown,
+      emergencyBuffer: mlEmergency,
+      jajanMonthly: adjustedJajanMonthly,
+      jajanWeekly: adjustedJajanWeekly,
+      jajanDaily: adjustedJajanDaily,
+    },
+    planData: {
+      ...baseResult.planData,
+      monthlyBudgetLimit,
+      summary: `Alokasi ML: Belanja pokok ${formatRupiah(livingNeeds)}/bln, jajan ${formatRupiah(adjustedJajanDaily)}/hari, nabung ${formatRupiah(targetSavingsMonthly)}/bln untuk ${goalName}.`,
+    },
+    profile,
+    dailyTotalLimit,
+    livingNeedsWeekly,
+    livingNeedsDaily,
+    monthlyBudgetLimit,
+    recommendedNotes,
   };
 }

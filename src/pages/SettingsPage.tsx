@@ -1,15 +1,23 @@
 import { useEffect, useState } from "react";
 import { Layout } from "../components/Layout";
 import { useAuth } from "../hooks/useAuth";
+import { useCategories } from "../hooks/useCategories";
 import { api } from "../services/api";
-import type { AppUserProfile } from "../types";
-import { IconLogout, IconSend } from "../components/Icons";
-import {
-  getGeminiApiKey,
-  setCustomGeminiApiKey,
-  hasGeminiApiKey,
-} from "../services/geminiService";
+import type { AppUserProfile, TransactionType } from "../types";
+import { IconBell, IconLogout, IconPlus, IconSend, IconTrash } from "../components/Icons";
 import { sendDeviceNotification } from "../utils/notificationService";
+import {
+  getAutoTelegramAlertEnabled,
+  setAutoTelegramAlertEnabled,
+} from "../utils/notificationLog";
+import {
+  addRecurringRule,
+  deleteRecurringRule,
+  getRecurringRules,
+  toggleRecurringRule,
+  type RecurringRule,
+} from "../utils/recurringTransactions";
+import { formatRupiah } from "../utils/formatCurrency";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -33,20 +41,67 @@ export function SettingsPage() {
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">("unsupported");
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installReady, setInstallReady] = useState(false);
-  const [apiKeyActive, setApiKeyActive] = useState(() => hasGeminiApiKey());
-  const [apiKeyInput, setApiKeyInput] = useState(() => getGeminiApiKey() ?? "");
-  const [geminiSavedMsg, setGeminiSavedMsg] = useState<string | null>(null);
+  const [autoTelegramAlert, setAutoTelegramAlert] = useState(() => getAutoTelegramAlertEnabled());
+  const { categories } = useCategories();
+  const [startingBalanceInput, setStartingBalanceInput] = useState("");
+  const [savingBalance, setSavingBalance] = useState(false);
+  const [balanceSavedMsg, setBalanceSavedMsg] = useState<string | null>(null);
+
+  const [recurringRules, setRecurringRules] = useState<RecurringRule[]>(() => getRecurringRules());
+  const [recType, setRecType] = useState<TransactionType>("expense");
+  const [recAmount, setRecAmount] = useState("");
+  const [recDesc, setRecDesc] = useState("");
+  const [recCategoryId, setRecCategoryId] = useState("");
+  const [recDay, setRecDay] = useState("1");
 
   async function loadProfile() {
     setLoading(true);
     try {
       const res = await api.get<{ data: AppUserProfile }>("/auth/me");
       setProfile(res.data);
+      if (res.data.starting_balance !== undefined && res.data.starting_balance !== null) {
+        setStartingBalanceInput(String(res.data.starting_balance));
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleSaveStartingBalance(e: React.FormEvent) {
+    e.preventDefault();
+    const val = Number(startingBalanceInput || 0);
+    if (!Number.isFinite(val)) return;
+    setSavingBalance(true);
+    setBalanceSavedMsg(null);
+    try {
+      const res = await api.put<{ message?: string }>("/auth/me", { starting_balance: val });
+      setBalanceSavedMsg(res.message ?? "Saldo awal berhasil disimpan.");
+      setTimeout(() => setBalanceSavedMsg(null), 3500);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSavingBalance(false);
+    }
+  }
+
+  function handleAddRecurringRule(e: React.FormEvent) {
+    e.preventDefault();
+    const amt = Number(recAmount);
+    const day = Number(recDay);
+    if (!Number.isFinite(amt) || amt <= 0 || !recDesc.trim()) return;
+    const updated = addRecurringRule({
+      type: recType,
+      amount: amt,
+      description: recDesc.trim(),
+      category_id: recCategoryId || null,
+      dayOfMonth: Number.isFinite(day) ? day : 1,
+    });
+    setRecurringRules(updated);
+    setRecAmount("");
+    setRecDesc("");
+    setRecCategoryId("");
   }
 
   useEffect(() => {
@@ -174,84 +229,6 @@ export function SettingsPage() {
         {error && <p className="mt-3 text-sm text-rust-500">{error}</p>}
       </section>
 
-      {/* ── Gemini AI Configuration ── */}
-      <section className="mb-4 rounded-card border border-paper-line bg-paper-card p-5">
-        <div className="flex items-center justify-between">
-          <p className="font-display text-base font-semibold text-ink">Gemini AI Keuangan</p>
-          <span
-            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-              apiKeyActive
-                ? "bg-emerald-100 text-emerald-800"
-                : "bg-amber-100 text-amber-800"
-            }`}
-          >
-            {apiKeyActive ? "✓ Terhubung" : "Belum Diset"}
-          </span>
-        </div>
-
-        <p className="mt-2 text-sm text-ink-faint">
-          Kunci API untuk asisten chat finansial dan auto-planner tabungan cerdas.
-        </p>
-
-        <div className="mt-3 space-y-2">
-          <input
-            type="password"
-            value={apiKeyInput}
-            onChange={(e) => setApiKeyInput(e.target.value)}
-            placeholder="Tempelkan Gemini API Key kamu"
-            className="w-full rounded-lg border border-paper-line bg-paper px-3 py-2 text-sm font-mono text-ink placeholder:text-ink-faint focus:border-ledger-500 focus:bg-white focus:outline-none"
-          />
-
-          <div className="flex items-center justify-between pt-1">
-            <a
-              href="https://aistudio.google.com/apikey"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-xs text-ledger-600 hover:underline"
-            >
-              Dapatkan API Key gratis ↗
-            </a>
-
-            <div className="flex gap-2">
-              {apiKeyActive && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomGeminiApiKey(null);
-                    setApiKeyInput("");
-                    setApiKeyActive(hasGeminiApiKey());
-                    setGeminiSavedMsg("API key dihapus.");
-                    setTimeout(() => setGeminiSavedMsg(null), 3000);
-                  }}
-                  className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-rust-600 hover:bg-rust-50"
-                >
-                  Reset
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  const val = apiKeyInput.trim();
-                  if (val) {
-                    setCustomGeminiApiKey(val);
-                    setApiKeyActive(true);
-                    setGeminiSavedMsg("API Key berhasil disimpan!");
-                    setTimeout(() => setGeminiSavedMsg(null), 3000);
-                  }
-                }}
-                disabled={!apiKeyInput.trim()}
-                className="rounded-lg bg-ledger-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-ledger-600 disabled:opacity-40"
-              >
-                Simpan
-              </button>
-            </div>
-          </div>
-          {geminiSavedMsg && (
-            <p className="mt-1 text-xs text-emerald-600 font-medium">{geminiSavedMsg}</p>
-          )}
-        </div>
-      </section>
-
       <section className="mb-4 rounded-card border border-paper-line bg-paper-card p-5">
         <p className="font-display text-base font-semibold text-ink">Notifikasi & install</p>
 
@@ -276,14 +253,34 @@ export function SettingsPage() {
                 setNotificationPermission(res);
                 if (res !== "granted") return;
               }
-              await sendDeviceNotification("💰 D'Cash - Batasan Hari Ini", {
+              await sendDeviceNotification("D'Cash - Batasan Hari Ini", {
                 body: "Notifikasi HP aktif! Kamu akan menerima pengingat batas belanja & jatah jajan harian.",
               });
             }}
-            className="w-full rounded-lg border border-paper-line bg-paper px-3 py-2 text-xs font-semibold text-ink hover:bg-paper-line"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-paper-line bg-paper px-3 py-2 text-xs font-semibold text-ink hover:bg-paper-line"
           >
-            🔔 Tes Notifikasi Batasan ke HP
+            <IconBell width={14} height={14} className="text-ledger-600" />
+            <span>Tes Notifikasi Batasan ke HP</span>
           </button>
+
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-paper-line bg-paper px-3 py-2.5">
+            <div>
+              <p className="text-xs font-semibold text-ink">Alert Otomatis ke Telegram Saat Over-Budget</p>
+              <p className="text-[11px] text-ink-faint">
+                Kirim peringatan ke Telegram otomatis bila pengeluaran melebihi batas harian/bulanan.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoTelegramAlert}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setAutoTelegramAlert(next);
+                setAutoTelegramAlertEnabled(next);
+              }}
+              className="h-4 w-4 accent-ledger-600"
+            />
+          </label>
 
           {installReady && installPromptEvent && (
             <button
@@ -295,6 +292,160 @@ export function SettingsPage() {
             </button>
           )}
         </div>
+      </section>
+
+      {/* Saldo Awal */}
+      <section className="mb-4 rounded-card border border-paper-line bg-paper-card p-5">
+        <p className="font-display text-base font-semibold text-ink">Saldo Awal Kas</p>
+        <p className="mt-1 text-xs text-ink-faint">
+          Atur saldo awal rekening/dompet kamu agar total saldo di Dashboard sesuai dengan kondisi nyata.
+        </p>
+        <form onSubmit={handleSaveStartingBalance} className="mt-3 flex gap-2">
+          <input
+            type="number"
+            inputMode="numeric"
+            value={startingBalanceInput}
+            onChange={(e) => setStartingBalanceInput(e.target.value)}
+            placeholder="Contoh: 2500000"
+            className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-sm tabular-nums focus:border-ledger-500"
+          />
+          <button
+            type="submit"
+            disabled={savingBalance}
+            className="rounded-lg bg-ledger-600 px-4 py-2 text-xs font-semibold text-white hover:bg-ledger-700 disabled:opacity-50"
+          >
+            {savingBalance ? "Menyimpan..." : "Simpan"}
+          </button>
+        </form>
+        {balanceSavedMsg && (
+          <p className="mt-2 text-xs font-medium text-emerald-700">{balanceSavedMsg}</p>
+        )}
+      </section>
+
+      {/* Jadwal Tagihan & Gaji Rutin */}
+      <section className="mb-4 rounded-card border border-paper-line bg-paper-card p-5">
+        <p className="font-display text-base font-semibold text-ink">Tagihan Rutin & Gaji Otomatis</p>
+        <p className="mt-1 text-xs text-ink-faint">
+          Transaksi rutin (gaji, kos, WiFi, listrik) akan otomatis dicatat setiap bulan pada tanggal yang ditentukan.
+        </p>
+
+        <form onSubmit={handleAddRecurringRule} className="mt-3 space-y-2.5 rounded-xl border border-paper-line bg-paper p-3">
+          <div className="grid grid-cols-2 gap-2">
+            {(["expense", "income"] as TransactionType[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  setRecType(t);
+                  setRecCategoryId("");
+                }}
+                className={`rounded-lg border py-1.5 text-xs font-semibold ${
+                  recType === t
+                    ? "border-ledger-500 bg-ledger-50 text-ledger-700"
+                    : "border-paper-line bg-white text-ink-soft"
+                }`}
+              >
+                {t === "expense" ? "Tagihan / Rutin Keluar" : "Gaji / Rutin Masuk"}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              type="text"
+              required
+              value={recDesc}
+              onChange={(e) => setRecDesc(e.target.value)}
+              placeholder="Nama (misal: Kos / Gaji)"
+              className="rounded-lg border border-paper-line bg-white px-2.5 py-1.5 text-xs focus:border-ledger-500"
+            />
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              required
+              value={recAmount}
+              onChange={(e) => setRecAmount(e.target.value)}
+              placeholder="Nominal (Rp)"
+              className="rounded-lg border border-paper-line bg-white px-2.5 py-1.5 text-xs tabular-nums focus:border-ledger-500"
+            />
+            <div className="flex gap-1.5">
+              <input
+                type="number"
+                min={1}
+                max={31}
+                required
+                value={recDay}
+                onChange={(e) => setRecDay(e.target.value)}
+                title="Tanggal setiap bulan (1-31)"
+                className="w-16 rounded-lg border border-paper-line bg-white px-2 py-1.5 text-xs tabular-nums focus:border-ledger-500"
+              />
+              <select
+                value={recCategoryId}
+                onChange={(e) => setRecCategoryId(e.target.value)}
+                className="flex-1 rounded-lg border border-paper-line bg-white px-2 py-1.5 text-xs focus:border-ledger-500"
+              >
+                <option value="">Kategori</option>
+                {categories
+                  .filter((c) => c.type === recType)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-ledger-600 py-2 text-xs font-semibold text-white hover:bg-ledger-700"
+          >
+            <IconPlus width={13} height={13} />
+            <span>Tambah Jadwal Rutin</span>
+          </button>
+        </form>
+
+        {recurringRules.length > 0 && (
+          <div className="mt-3 space-y-2">
+            {recurringRules.map((rule) => (
+              <div
+                key={rule.id}
+                className="flex items-center justify-between gap-2 rounded-lg border border-paper-line bg-white px-3 py-2 text-xs"
+              >
+                <div>
+                  <p className="font-semibold text-ink">
+                    {rule.description}{" "}
+                    <span className="font-normal text-ink-faint">(Tgl {rule.dayOfMonth})</span>
+                  </p>
+                  <p className={`font-mono font-medium ${rule.type === "income" ? "text-emerald-700" : "text-rust-600"}`}>
+                    {rule.type === "income" ? "+" : "-"}
+                    {formatRupiah(rule.amount)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRecurringRules(toggleRecurringRule(rule.id))}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      rule.active ? "bg-emerald-100 text-emerald-800" : "bg-paper text-ink-faint"
+                    }`}
+                  >
+                    {rule.active ? "Aktif" : "Jeda"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecurringRules(deleteRecurringRule(rule.id))}
+                    aria-label={`Hapus ${rule.description}`}
+                    className="text-ink-faint hover:text-rust-600"
+                  >
+                    <IconTrash width={14} height={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <button

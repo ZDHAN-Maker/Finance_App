@@ -7,6 +7,7 @@ import {
   requestNotificationPermission,
   getNotificationPermission,
 } from "../utils/notificationService";
+import { IconAlert, IconBell, IconCheck, IconCoffee, IconSend, IconTarget } from "./Icons";
 
 interface Props {
   guide: JajanBudgetGuide;
@@ -90,7 +91,7 @@ export function DailyJajanCard({ guide, onUpdateBudgetLimit }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-paper-line/70 bg-gradient-to-r from-ledger-50/90 via-ledger-50/40 to-transparent px-4 py-3 sm:px-5">
         <div className="flex items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-ledger-600 text-white shadow-2xs">
-            <span className="text-sm">🎯</span>
+            <IconTarget width={16} height={16} />
           </div>
           <div>
             <h2 className="text-sm font-semibold tracking-tight text-ink sm:text-base">
@@ -102,8 +103,23 @@ export function DailyJajanCard({ guide, onUpdateBudgetLimit }: Props) {
           </div>
         </div>
 
-        <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusBadge}`}>
-          {guide.jajanStatus === "over-budget" ? "⚠️ Over Jajan" : guide.jajanStatus === "waspada" ? "⚡ Waspada" : "✓ Aman"}
+        <span className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusBadge}`}>
+          {guide.jajanStatus === "over-budget" ? (
+            <>
+              <IconAlert width={12} height={12} />
+              <span>Over Jajan</span>
+            </>
+          ) : guide.jajanStatus === "waspada" ? (
+            <>
+              <IconAlert width={12} height={12} />
+              <span>Waspada</span>
+            </>
+          ) : (
+            <>
+              <IconCheck width={12} height={12} />
+              <span>Aman</span>
+            </>
+          )}
         </span>
       </div>
 
@@ -168,7 +184,7 @@ export function DailyJajanCard({ guide, onUpdateBudgetLimit }: Props) {
           }`}>
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-semibold uppercase tracking-wider text-ledger-700">Jatah Uang Jajan</span>
-              <span className="text-xs">☕</span>
+              <IconCoffee width={14} height={14} className="text-ledger-600" />
             </div>
             <p className="mt-1 font-mono text-base font-bold tabular-nums text-ledger-900">
               {formatRupiah(guide.dailyJajanLimit)}
@@ -206,7 +222,7 @@ export function DailyJajanCard({ guide, onUpdateBudgetLimit }: Props) {
               className="inline-flex items-center gap-1.5 rounded-lg border border-paper-line bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-2xs hover:bg-paper active:scale-95 disabled:opacity-50 transition-all"
               title="Kirim notifikasi langsung ke layar HP"
             >
-              <span>🔔</span>
+              <IconBell width={14} height={14} className="text-ledger-600" />
               <span>Notifikasi HP</span>
             </button>
 
@@ -217,7 +233,7 @@ export function DailyJajanCard({ guide, onUpdateBudgetLimit }: Props) {
               className="inline-flex items-center gap-1.5 rounded-lg bg-ledger-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-ledger-700 active:scale-95 disabled:opacity-50 transition-all"
               title="Kirim laporan ringkas ke Telegram & munculkan notifikasi batasan di layar HP"
             >
-              <span>📲</span>
+              <IconSend width={14} height={14} />
               <span>Kirim ke Telegram & HP</span>
             </button>
           </div>
