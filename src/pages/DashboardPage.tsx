@@ -17,9 +17,8 @@ import { formatRupiah } from "../utils/formatCurrency";
 import { calculateGoalProgress, summarizeGoalHistory, summarizeGoalPriority, summarizeSavingsPortfolio, summarizeSavingsTrend } from "../utils/savingsGoals";
 import { getBudgetHealth, getCashFlowForecast, getBudgetSplit, getDailySpendingGuide, getFinancialHealthSummary, getSpendingInsight, calculateJajanBudgetGuide } from "../utils/budgetInsight";
 import { getNextRecurringDepositDate } from "../utils/savingsGoals";
-import { IconPlus, IconTrash, IconSparkle } from "../components/Icons";
+import { IconDownload, IconPlus, IconTrash, IconSparkle } from "../components/Icons";
 import { getAiPlanHistory, updateAiPlanStatus, type AiBudgetPlan } from "../utils/aiPlanManager";
-import { useNavigate } from "react-router-dom";
 import { DailyJajanCard } from "../components/DailyJajanCard";
 import {
   checkAndSendDailyBriefing,
@@ -27,6 +26,7 @@ import {
 } from "../utils/notificationService";
 import { exportMonthlyRecapExcel } from "../utils/excelExport";
 import { categoryNameOf } from "../types";
+import type { MlBudgetRecommendation } from "../services/smartBudgetEngine";
 
 function formatDate(idDate: string) {
   return new Date(`${idDate}T00:00:00`).toLocaleDateString("id-ID", {
@@ -56,7 +56,6 @@ export function DashboardPage() {
   const [showAiHistoryModal, setShowAiHistoryModal] = useState(false);
   const [aiPlans, setAiPlans] = useState<AiBudgetPlan[]>(() => getAiPlanHistory());
   const [goalTab, setGoalTab] = useState<"all" | "active" | "completed">("all");
-  const navigate = useNavigate();
 
   const [showBudgetModal, setShowBudgetModal] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -274,6 +273,29 @@ export function DashboardPage() {
     await Promise.all([refetchSummary(), refetchTransactions()]);
   }
 
+  async function handleApplyMlPlan(result: MlBudgetRecommendation) {
+    await addGoal({
+      name: result.breakdown.itemName,
+      targetAmount: result.breakdown.targetPrice,
+      currentAmount: 0,
+      deadline: result.breakdown.deadlineDate,
+      reminderDays: 7,
+      recurringAmount: result.breakdown.targetSavingsMonthly,
+      recurringDay: 25,
+    });
+
+    setBudgetLimit(result.monthlyBudgetLimit);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("kas-budget-limit", String(result.monthlyBudgetLimit));
+      localStorage.setItem("kas-jajan-budget", String(result.breakdown.jajanMonthly));
+    }
+
+    setThresholdBanner({
+      type: "info",
+      text: `✓ Budgeting ML diterapkan! Target "${result.breakdown.itemName}" & batas harian (${formatRupiah(result.dailyTotalLimit)}/hari, jajan ${formatRupiah(result.breakdown.jajanDaily)}/hari) sudah aktif.`,
+    });
+  }
+
   async function handleExportExcel() {
     setExportingExcel(true);
     try {
@@ -367,7 +389,7 @@ export function DashboardPage() {
             disabled={exportingExcel || summaryLoading}
             className="inline-flex items-center gap-1.5 rounded-lg border border-ledger-300 bg-ledger-50 px-3 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 disabled:opacity-50"
           >
-            <span>📊</span>
+            <IconDownload width={14} height={14} />
             <span>{exportingExcel ? "Menyiapkan..." : "Export Excel"}</span>
           </button>
           <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
@@ -882,8 +904,8 @@ export function DashboardPage() {
 
       <button
         onClick={() => setShowAddForm(true)}
-        aria-label="Tambah transaksi"
-        className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom)+8px)] right-20 z-20 flex h-12 w-12 items-center justify-center rounded-full bg-ledger-500 text-white shadow-card hover:bg-ledger-600 md:bottom-6 md:right-20"
+        aria-label="Tambah transaksi atau atur budgeting ML"
+        className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-4 z-20 flex h-14 w-14 items-center justify-center rounded-full bg-ledger-500 text-white shadow-card hover:bg-ledger-600 md:bottom-8 md:right-8"
       >
         <IconPlus width={22} height={22} />
       </button>
@@ -893,6 +915,10 @@ export function DashboardPage() {
           categories={categories}
           onSubmit={handleCreate}
           onClose={() => setShowAddForm(false)}
+          transactions={recent}
+          goals={goals}
+          defaultMonthlyIncome={monthly?.total_income ?? 0}
+          onApplyMlPlan={handleApplyMlPlan}
         />
       )}
 
@@ -997,16 +1023,16 @@ export function DashboardPage() {
       )}
 
       {showAiHistoryModal && (
-        <Modal title="Riwayat Rancangan Anggaran AI" onClose={() => setShowAiHistoryModal(false)}>
+        <Modal title="Riwayat Rancangan Anggaran" onClose={() => setShowAiHistoryModal(false)}>
           <div className="space-y-4">
             <p className="text-xs text-ink-faint">
-              Daftar seluruh rancangan tabungan dan anggaran yang pernah disetujui & diterapkan oleh Gemini AI.
+              Daftar seluruh rancangan tabungan dan anggaran yang pernah disetujui & diterapkan.
             </p>
 
             {aiPlans.length === 0 ? (
               <EmptyState
-                title="Belum ada riwayat rancangan AI"
-                description="Gunakan fitur AI Keuangan atau AI Planner untuk membuat rancangan tabungan otomatis."
+                title="Belum ada riwayat rancangan"
+                description="Gunakan tombol + (Atur Keuangan ML) untuk membuat rancangan tabungan & budgeting otomatis."
               />
             ) : (
               <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
@@ -1105,12 +1131,12 @@ export function DashboardPage() {
                 type="button"
                 onClick={() => {
                   setShowAiHistoryModal(false);
-                  navigate("/ai-planner");
+                  setShowAddForm(true);
                 }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-ledger-500 py-2.5 text-xs font-semibold text-white hover:bg-ledger-600 transition-colors"
               >
                 <IconSparkle width={14} height={14} />
-                <span>+ Buat Rancangan Target Baru (AI Planner)</span>
+                <span>+ Buat Rancangan Baru (ML Budgeter)</span>
               </button>
             </div>
           </div>

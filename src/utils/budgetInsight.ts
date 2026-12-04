@@ -362,11 +362,11 @@ export function calculateJajanBudgetGuide(params: {
 
   let headline = "";
   if (jajanStatus === "over-budget") {
-    headline = `⚠️ Jajan hari ini over-budget sebesar ${fmtRp(Math.abs(todayJajanRemaining))}.`;
+    headline = `Jajan hari ini over-budget sebesar ${fmtRp(Math.abs(todayJajanRemaining))}.`;
   } else if (jajanStatus === "waspada") {
-    headline = `⚡ Jatah jajan hari ini hampir habis, sisa ${fmtRp(Math.max(todayJajanRemaining, 0))}.`;
+    headline = `Jatah jajan hari ini hampir habis, sisa ${fmtRp(Math.max(todayJajanRemaining, 0))}.`;
   } else {
-    headline = `✨ Anggaran jajan hari ini aman: ${fmtRp(Math.max(todayJajanRemaining, 0))} tersisa.`;
+    headline = `Anggaran jajan hari ini aman: ${fmtRp(Math.max(todayJajanRemaining, 0))} tersisa.`;
   }
 
   const notificationMessage = `Batas belanja harian: ${fmtRp(dailyTotalLimit)} (Sisa: ${fmtRp(todayTotalRemaining)}). Jatah jajan per hari: ${fmtRp(dailyJajanLimit)} (Sisa jajan hari ini: ${fmtRp(Math.max(todayJajanRemaining, 0))}).`;

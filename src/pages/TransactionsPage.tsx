@@ -6,15 +6,18 @@ import { TransactionFormModal } from "../components/TransactionFormModal";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import { Skeleton } from "../components/Skeleton";
-import { IconPlus, IconSearch } from "../components/Icons";
+import { IconDownload, IconPlus, IconSearch } from "../components/Icons";
 import { useTransactions } from "../hooks/useTransactions";
 import { useCategories } from "../hooks/useCategories";
 import { useSummary } from "../hooks/useSummary";
+import { useSavingsGoals } from "../hooks/useSavingsGoals";
 import { currentMonthKey } from "../utils/formatDate";
+import { formatRupiah } from "../utils/formatCurrency";
 import { calculateJajanBudgetGuide } from "../utils/budgetInsight";
 import { evaluateAndTriggerBudgetAlerts } from "../utils/notificationService";
 import { exportMonthlyRecapExcel } from "../utils/excelExport";
 import { categoryNameOf, type Transaction } from "../types";
+import type { MlBudgetRecommendation } from "../services/smartBudgetEngine";
 
 export function TransactionsPage() {
   const [monthKey, setMonthKey] = useState(currentMonthKey());
@@ -27,6 +30,7 @@ export function TransactionsPage() {
   const [statusBanner, setStatusBanner] = useState<{ type: "info" | "warning" | "over"; text: string } | null>(null);
 
   const { categories } = useCategories();
+  const { goals, addGoal } = useSavingsGoals();
   const { monthly, categoryBreakdown, refetch: refetchSummary } = useSummary(monthKey);
   const { transactions, loading, createTransaction, updateTransaction, deleteTransaction } = useTransactions({
     month: monthKey,
@@ -87,6 +91,28 @@ export function TransactionsPage() {
     }
   }
 
+  async function handleApplyMlPlan(result: MlBudgetRecommendation) {
+    await addGoal({
+      name: result.breakdown.itemName,
+      targetAmount: result.breakdown.targetPrice,
+      currentAmount: 0,
+      deadline: result.breakdown.deadlineDate,
+      reminderDays: 7,
+      recurringAmount: result.breakdown.targetSavingsMonthly,
+      recurringDay: 25,
+    });
+
+    if (typeof window !== "undefined") {
+      localStorage.setItem("kas-budget-limit", String(result.monthlyBudgetLimit));
+      localStorage.setItem("kas-jajan-budget", String(result.breakdown.jajanMonthly));
+    }
+
+    setStatusBanner({
+      type: "info",
+      text: `✓ Budgeting ML diterapkan! Target "${result.breakdown.itemName}" & batas harian (${formatRupiah(result.dailyTotalLimit)}/hari, jajan ${formatRupiah(result.breakdown.jajanDaily)}/hari) aktif.`,
+    });
+  }
+
   async function handleExportExcel() {
     setExporting(true);
     try {
@@ -130,7 +156,7 @@ export function TransactionsPage() {
             disabled={exporting || loading}
             className="inline-flex items-center gap-1.5 rounded-lg border border-ledger-300 bg-ledger-50 px-3 py-1.5 text-xs font-semibold text-ledger-700 hover:bg-ledger-100 disabled:opacity-50"
           >
-            <span>📊</span>
+            <IconDownload width={14} height={14} />
             <span>{exporting ? "Menyiapkan..." : "Export Excel"}</span>
           </button>
           <MonthPicker monthKey={monthKey} onChange={setMonthKey} />
@@ -223,6 +249,10 @@ export function TransactionsPage() {
           categories={categories}
           onSubmit={handleCreateWithAlert}
           onClose={() => setShowAddForm(false)}
+          transactions={transactions}
+          goals={goals}
+          defaultMonthlyIncome={monthly?.total_income ?? 0}
+          onApplyMlPlan={handleApplyMlPlan}
         />
       )}
 
