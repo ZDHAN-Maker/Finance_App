@@ -6,7 +6,34 @@ import {
 import { formatRupiah } from "../utils/formatCurrency";
 import type { Transaction } from "../types";
 import type { SavingsGoal } from "../utils/savingsGoals";
-import { IconCheck, IconCpu, IconEdit } from "./Icons";
+import { IconCheck, IconCpu, IconEdit, IconPlus, IconTrash } from "./Icons";
+
+type FixedCostPeriod = "weekly" | "monthly";
+
+interface FixedCostItem {
+  id: string;
+  name: string;
+  amount: string;
+  period: FixedCostPeriod;
+}
+
+/** Rata-rata minggu per bulan (52 minggu / 12 bulan) */
+const WEEKS_PER_MONTH = 52 / 12;
+
+function toMonthlyAmount(item: FixedCostItem): number {
+  const amt = Number(item.amount);
+  if (!Number.isFinite(amt) || amt <= 0) return 0;
+  return item.period === "weekly" ? Math.round(amt * WEEKS_PER_MONTH) : amt;
+}
+
+function createFixedCostItem(): FixedCostItem {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: "",
+    amount: "",
+    period: "monthly",
+  };
+}
 
 interface Props {
   transactions?: Transaction[];
@@ -33,7 +60,7 @@ export function MlBudgetPlannerTab({
   );
   const [goalName, setGoalName] = useState("");
   const [targetAmount, setTargetAmount] = useState("");
-  const [fixedCost, setFixedCost] = useState("");
+  const [fixedCosts, setFixedCosts] = useState<FixedCostItem[]>(() => [createFixedCostItem()]);
   const [targetMonths, setTargetMonths] = useState("");
   const [lifestyleMode, setLifestyleMode] = useState<"aggressive" | "balanced" | "relaxed">("balanced");
   const [applying, setApplying] = useState(false);
@@ -42,7 +69,21 @@ export function MlBudgetPlannerTab({
 
   const numericIncome = Number(monthlyIncome);
   const numericTarget = Number(targetAmount);
-  const numericFixed = Number(fixedCost) || 0;
+  const numericFixed = useMemo(
+    () => fixedCosts.reduce((sum, item) => sum + toMonthlyAmount(item), 0),
+    [fixedCosts]
+  );
+
+  function updateFixedCost(id: string, patch: Partial<FixedCostItem>) {
+    setFixedCosts((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  }
+
+  function removeFixedCost(id: string) {
+    setFixedCosts((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      return next.length > 0 ? next : [createFixedCostItem()];
+    });
+  }
   const numericMonths = Number(targetMonths) || 0;
 
   const recommendation = useMemo(() => {
@@ -174,23 +215,83 @@ export function MlBudgetPlannerTab({
         </div>
       </div>
 
-      {/* Input Opsional: Biaya Tetap, Target Waktu & Mode Kecepatan */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label className="mb-1 block text-xs font-medium text-ink-soft">
-            Biaya Tetap/Bln <span className="text-ink-faint">(Opsional)</span>
+      {/* Input Opsional: Daftar Biaya Tetap (Mingguan / Bulanan) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <label className="block text-xs font-medium text-ink-soft">
+            Biaya Tetap <span className="text-ink-faint">(Opsional)</span>
           </label>
-          <input
-            type="number"
-            inputMode="numeric"
-            min={0}
-            value={fixedCost}
-            onChange={(e) => setFixedCost(e.target.value)}
-            placeholder="Kos/cicilan (auto jika kosong)"
-            className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-xs tabular-nums focus:border-ledger-500"
-          />
+          <span className="text-[11px] text-ink-faint">Auto dari histori jika kosong</span>
         </div>
 
+        <div className="space-y-2">
+          {fixedCosts.map((item) => (
+            <div key={item.id} className="grid grid-cols-[1fr_auto] gap-1.5 sm:grid-cols-[1.3fr_1fr_auto_auto]">
+              <input
+                type="text"
+                value={item.name}
+                onChange={(e) => updateFixedCost(item.id, { name: e.target.value })}
+                maxLength={40}
+                placeholder="Nama (misal: Kos, Cicilan)"
+                className="col-span-2 w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-xs focus:border-ledger-500 sm:col-span-1"
+              />
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={item.amount}
+                onChange={(e) => updateFixedCost(item.id, { amount: e.target.value })}
+                placeholder="Nominal (Rp)"
+                className="w-full rounded-lg border border-paper-line bg-white px-3 py-2 text-xs tabular-nums focus:border-ledger-500"
+              />
+              <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-paper-line bg-white text-[11px] font-semibold">
+                {([
+                  { id: "weekly", label: "Minggu" },
+                  { id: "monthly", label: "Bulan" },
+                ] as const).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => updateFixedCost(item.id, { period: p.id })}
+                    className={`px-2.5 py-2 transition-colors ${
+                      item.period === p.id ? "bg-ledger-600 text-white" : "text-ink-soft hover:bg-paper"
+                    }`}
+                  >
+                    /{p.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => removeFixedCost(item.id)}
+                aria-label="Hapus biaya tetap"
+                className="flex items-center justify-center rounded-lg border border-paper-line bg-white px-2.5 text-ink-faint hover:border-rust-300 hover:text-rust-600"
+              >
+                <IconTrash width={14} height={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setFixedCosts((prev) => [...prev, createFixedCostItem()])}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-ledger-300 bg-ledger-50/50 px-3 py-1.5 text-[11px] font-semibold text-ledger-700 hover:bg-ledger-50"
+          >
+            <IconPlus width={12} height={12} />
+            <span>Tambah Biaya Tetap</span>
+          </button>
+          {numericFixed > 0 && (
+            <p className="text-[11px] text-ink-soft">
+              Total setara: <span className="font-mono font-semibold text-ink">{formatRupiah(numericFixed)}</span>/bulan
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Input Opsional: Target Waktu */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-medium text-ink-soft">
             Target Waktu (Bulan) <span className="text-ink-faint">(Opsional)</span>
