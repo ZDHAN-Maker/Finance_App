@@ -1,67 +1,72 @@
-# Setup Supabase + Telegram — finance-app
+# Finance App
 
-Ini BUKAN project baru — ini cuma kumpulan file yang perlu kamu **copy ke dalam**
-project `finance-app` yang sudah ada di `C:\Users\upris\Downloads\finance-app`.
+Personal and operational finance tracking web application built with React, TypeScript, and Supabase, featuring Telegram Bot integration, Excel export, and Android packaging via Capacitor.
 
-## 1. Install dependency dulu
+## Overview
 
-Jalankan di root project `finance-app` (bukan di folder zip ini):
+`finance-app` is a personal finance tracking application structured as a React + Vite Progressive Web App (PWA) backed by Supabase and Vercel Serverless Functions, with optional native Android builds through Capacitor.
 
-```bash
-npm install @supabase/supabase-js @supabase/ssr --legacy-peer-deps
+## Tech Stack
+
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, React Router (`react-router-dom`)
+- **Charts & Export:** Recharts, ExcelJS
+- **Backend & Database:** Supabase (`@supabase/supabase-js`, `@supabase/ssr`), Vercel Serverless Functions (`@vercel/node`)
+- **Mobile:** Capacitor (`@capacitor/core`, `@capacitor/android`, `@capacitor/cli`)
+
+## Project Structure
+
+```text
+Finance_App/
+├── api/                 # Vercel serverless API functions & parser
+├── src/                 # React + TypeScript frontend source code
+├── supabase/            # Supabase configuration & database files
+├── public/              # Static assets
+├── android/             # Capacitor Android project
+├── .env.example         # Environment variable template
+├── capacitor.config.ts  # Capacitor configuration
+├── tailwind.config.js   # Tailwind CSS configuration
+├── vite.config.ts       # Vite configuration
+├── vercel.json          # Vercel deployment configuration
+└── package.json         # Project dependencies and scripts
 ```
 
-Flag `--legacy-peer-deps` dipakai karena project kamu pakai vite v8 yang bentrok
-versi peer dependency dengan `@vitejs/plugin-react` — tidak ada hubungannya
-dengan Supabase, aman dipakai.
+## Local Setup
 
-## 2. Copy file-file ini ke project kamu
+### Prerequisites
+- Node.js `24.x`
+- npm
 
-Struktur zip ini sudah dibuat PERSIS sama posisinya dengan project Next.js kamu,
-jadi tinggal copy-paste / merge folder ini ke root `finance-app`:
+### Installation
 
-```
-finance-app/                          <- root project kamu
-├── .env.local                        <- REPLACE (isi kredensial asli)
-├── middleware.ts                     <- BARU, taruh sejajar package.json
-└── utils/
-    └── supabase/
-        ├── client.ts                 <- BARU
-        ├── server.ts                 <- BARU
-        └── middleware.ts             <- BARU
-```
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/ZDHAN-Maker/Finance_App
+   cd Finance_App
+   ```
 
-Kalau kamu sudah punya `.env.local` sebelumnya, jangan langsung timpa —
-gabungkan isi variabel yang belum ada saja ke file `.env.local` kamu yang lama.
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
 
-## 3. Apa isi `.env.local` sekarang
+3. Configure environment variables:
+   ```bash
+   cp .env.example .env.local
+   ```
+   Fill in your Supabase and API credentials in `.env.local`.
 
-Sudah diisi kredensial ASLI dari yang kamu berikan sebelumnya:
-- Supabase URL & publishable key ✅
-- Telegram bot token ✅
-- Telegram webhook secret ✅
-- `TELEGRAM_BOT_USERNAME` masih **kosong** — isi sendiri kalau mau dipakai
-  di teks instruksi halaman Pengaturan (opsional, tidak wajib).
+4. Start the development server:
+   ```bash
+   npm run dev
+   ```
 
-## 4. Yang masih PERLU kamu buat sendiri (belum ada di sini)
+### Available Scripts
 
-Zip ini baru menyiapkan **koneksi Supabase** dan **environment Telegram**.
-Belum termasuk:
-- Skema tabel Supabase (transactions, categories, dll)
-- API route Next.js untuk terima webhook Telegram (`app/api/telegram/route.ts`)
-- Pendaftaran webhook URL ke Telegram lewat endpoint `setWebhook`
-
-Bilang aja kalau mau lanjut ke bagian itu.
-
-## 5. Test cepat setelah copy file
-
-```bash
-npm run dev
-```
-
-Kalau tidak ada error terkait `@supabase/ssr` atau `process.env` undefined,
-koneksi Supabase-nya sudah siap dipakai di Server Component manapun via:
-
-```ts
-import { createClient } from '@/utils/supabase/server'
-```
+- `npm run dev` — Start Vite development server
+- `npm run build` — Type-check and build for production (`tsc -b && vite build`)
+- `npm run preview` — Preview production build locally
+- `npm run typecheck` — Run TypeScript type checking
+- `npm run typecheck:api` — Run TypeScript type checking for `api/`
+- `npm run test:parser` — Run parser tests (`tsx api/_lib/parser.test.ts`)
+- `npm run cap:sync` — Sync web assets with Capacitor
+- `npm run cap:build` — Build web app and sync with Capacitor
