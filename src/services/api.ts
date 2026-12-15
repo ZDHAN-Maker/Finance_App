@@ -2,9 +2,13 @@ import { supabase } from "./supabaseClient";
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  fallbackRecommended?: boolean;
+  constructor(message: string, status: number, code?: string, fallbackRecommended?: boolean) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.fallbackRecommended = fallbackRecommended;
   }
 }
 
@@ -40,7 +44,12 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
   const body = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    throw new ApiError(body?.message ?? `Permintaan gagal (${res.status})`, res.status);
+    throw new ApiError(
+      body?.message ?? `Permintaan gagal (${res.status})`,
+      res.status,
+      typeof body?.error === "string" ? body.error : undefined,
+      Boolean(body?.fallbackRecommended)
+    );
   }
 
   return body as T;
