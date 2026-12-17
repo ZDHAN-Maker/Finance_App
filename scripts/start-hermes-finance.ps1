@@ -36,7 +36,17 @@ if (Test-LocalPort 11434) {
   }
 }
 
-# 2. Opsional: jalankan Cloudflare Tunnel
+# 2. Cek Tailscale Funnel (HTTPS permanen) atau opsional Cloudflare Tunnel
+$tsExe = "C:\Program Files\Tailscale\tailscale.exe"
+if (-not $Tunnel -and (Test-Path $tsExe)) {
+  $funnelStatus = & $tsExe funnel status 2>$null
+  if ($funnelStatus -match "Funnel on") {
+    Write-Host "[OK] Tailscale Funnel aktif (HTTPS permanen -> 127.0.0.1:8642)" -ForegroundColor Green
+  } else {
+    Write-Host "[INFO] Tailscale terpasang tapi Funnel belum aktif. Jalankan: tailscale funnel --bg 8642" -ForegroundColor Yellow
+  }
+}
+
 if ($Tunnel) {
   $cfExe = "$env:LOCALAPPDATA\hermes\bin\cloudflared.exe"
   if (-not (Test-Path $cfExe)) {
