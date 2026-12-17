@@ -71,8 +71,8 @@ function readHermesConfig(): HermesConfig | null {
   if (!rawUrl || !apiKey) return null;
 
   const model = (process.env.HERMES_MODEL ?? "finance").trim() || "finance";
-  const parsedTimeout = Number(process.env.HERMES_TIMEOUT_MS ?? 25000);
-  const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout >= 3000 ? parsedTimeout : 25000;
+  const parsedTimeout = Number(process.env.HERMES_TIMEOUT_MS ?? 45000);
+  const timeoutMs = Number.isFinite(parsedTimeout) && parsedTimeout >= 3000 ? parsedTimeout : 45000;
 
   return { baseUrl: rawUrl, apiKey, model, timeoutMs };
 }
@@ -245,7 +245,7 @@ export async function checkHermesHealth(): Promise<HermesHealthResult> {
 
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  const timer = setTimeout(() => controller.abort(), 8000);
 
   try {
     const res = await fetch(`${cfg.baseUrl}/health`, {
@@ -350,11 +350,11 @@ export async function chatWithHermes(params: HermesChatParams): Promise<HermesCh
       );
     }
 
-    // Cloudflare Tunnel offline biasanya mengembalikan 502, 503, 522, 524, atau 530
+    // Tunnel / upstream offline biasanya mengembalikan 502, 503, 522, 524, atau 530
     if ([502, 503, 522, 524, 530].includes(response.status)) {
       throw new HermesError(
         "AGENT_OFFLINE",
-        "Hermes Agent di PC sedang offline atau tunnel terputus. Kamu tetap bisa memakai Kalkulator Anggaran Cepat.",
+        "Hermes Agent atau Ollama di PC sedang offline. Pastikan aplikasi Ollama & Hermes aktif di PC, atau gunakan Kalkulator Cepat.",
         503
       );
     }
@@ -399,7 +399,7 @@ export async function chatWithHermes(params: HermesChatParams): Promise<HermesCh
 
     throw new HermesError(
       "AGENT_OFFLINE",
-      "Tidak dapat terhubung ke Hermes Agent (PC atau Cloudflare Tunnel sedang mati).",
+      "Tidak dapat terhubung ke Hermes Agent (pastikan PC, Ollama, Hermes, dan Tailscale Funnel aktif).",
       503
     );
   } finally {
