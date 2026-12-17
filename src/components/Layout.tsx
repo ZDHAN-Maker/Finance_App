@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { BottomNav, SideNav } from "./BottomNav";
+import { FloatingBotChat } from "./FloatingBotChat";
 
 export function Layout({ children, title }: { children: ReactNode; title?: string }) {
   return (
@@ -13,6 +14,7 @@ export function Layout({ children, title }: { children: ReactNode; title?: strin
           {children}
         </main>
       </div>
+      <FloatingBotChat />
       <BottomNav />
     </div>
   );
