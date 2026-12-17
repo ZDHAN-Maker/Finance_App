@@ -16,23 +16,35 @@ Write-Host "=== Finance App: Hermes Agent Layer 1 Launcher ===" -ForegroundColor
 if (Test-LocalPort 11434) {
   Write-Host "[OK] Ollama sudah aktif di 127.0.0.1:11434" -ForegroundColor Green
 } else {
+  $ollamaApp = "$env:LOCALAPPDATA\Programs\Ollama\ollama app.exe"
   $ollamaExe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
-  if (-not (Test-Path $ollamaExe)) {
-    $cmd = Get-Command ollama -ErrorAction SilentlyContinue
-    if ($cmd) { $ollamaExe = $cmd.Source }
-  }
-
-  if ($ollamaExe -and (Test-Path $ollamaExe)) {
-    Write-Host "[..] Menjalankan Ollama server..." -ForegroundColor Yellow
-    Start-Process -FilePath $ollamaExe -ArgumentList "serve" -WindowStyle Hidden
-    Start-Sleep -Seconds 3
+  if (Test-Path $ollamaApp) {
+    Write-Host "[..] Menjalankan aplikasi Ollama (tray)..." -ForegroundColor Yellow
+    Start-Process -FilePath $ollamaApp
+    Start-Sleep -Seconds 4
     if (Test-LocalPort 11434) {
       Write-Host "[OK] Ollama aktif di 127.0.0.1:11434" -ForegroundColor Green
     } else {
       Write-Host "[WARN] Ollama sedang memuat, tunggu beberapa detik jika request pertama lambat." -ForegroundColor Yellow
     }
   } else {
-    Write-Host "[WARN] Ollama tidak ditemukan. Pastikan LLM provider pada profile 'finance' aktif." -ForegroundColor Yellow
+    if (-not (Test-Path $ollamaExe)) {
+      $cmd = Get-Command ollama -ErrorAction SilentlyContinue
+      if ($cmd) { $ollamaExe = $cmd.Source }
+    }
+
+    if ($ollamaExe -and (Test-Path $ollamaExe)) {
+      Write-Host "[..] Menjalankan Ollama server..." -ForegroundColor Yellow
+      Start-Process -FilePath $ollamaExe -ArgumentList "serve" -WindowStyle Hidden
+      Start-Sleep -Seconds 3
+      if (Test-LocalPort 11434) {
+        Write-Host "[OK] Ollama aktif di 127.0.0.1:11434" -ForegroundColor Green
+      } else {
+        Write-Host "[WARN] Ollama sedang memuat, tunggu beberapa detik jika request pertama lambat." -ForegroundColor Yellow
+      }
+    } else {
+      Write-Host "[WARN] Ollama tidak ditemukan. Pastikan LLM provider pada profile 'finance' aktif." -ForegroundColor Yellow
+    }
   }
 }
 
