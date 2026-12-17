@@ -207,3 +207,18 @@ export function IconAlert(props: IconProps) {
     </svg>
   );
 }
+
+export function IconBot(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M12 3v3" />
+      <circle cx="12" cy="2.5" r="1" fill="currentColor" stroke="none" />
+      <rect x="4" y="6" width="16" height="12" rx="4" />
+      <path d="M2 11v2M22 11v2" />
+      <circle cx="9.2" cy="11.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="14.8" cy="11.5" r="1.1" fill="currentColor" stroke="none" />
+      <path d="M9.5 15c.7.6 1.6.9 2.5.9s1.8-.3 2.5-.9" />
+      <path d="M9 21h6" />
+    </svg>
+  );
+}
